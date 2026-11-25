@@ -21,7 +21,19 @@ export async function getSession(): Promise<Session | null> {
       getUserByEmail(entraEmail) ??
       provisionEntraUser({ email: entraEmail, fullName: entraSession.user?.name ?? entraEmail });
     if (user.status === "disabled") return null;
-    return { user, issuedAt: entraSession.session.createdAt.toISOString() };
+    // createdAt should be a Date (Better Auth types it that way), but
+    // the persistent JSON snapshot can reload it as a plain string if
+    // the ISO-date reviver in lib/better-auth.ts doesn't catch it —
+    // defend against both so a stale snapshot doesn't blow up the
+    // first request after a restart.
+    const createdAt = entraSession.session.createdAt as Date | string;
+    const issuedAt =
+      createdAt instanceof Date
+        ? createdAt.toISOString()
+        : typeof createdAt === "string"
+          ? createdAt
+          : new Date().toISOString();
+    return { user, issuedAt };
   }
 
   // 2. Fall back to the mock/test-environment cookie session.

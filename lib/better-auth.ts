@@ -64,12 +64,28 @@ function emptyDB(): BetterAuthDB {
   return { user: [], session: [], account: [], verification: [], rateLimit: [] };
 }
 
+/** JSON reviver that rehydrates ISO-8601 date strings back into Date
+ *  objects. JSON.stringify writes a Date as the result of toISOString(),
+ *  so a round-trip would otherwise leave Better Auth's internal
+ *  `createdAt.toISOString()` / `expiresAt.getTime()` calls crashing on
+ *  a plain string. Regex is strict — only the exact shape Date
+ *  produces, no loose date-looking strings — so unrelated fields like
+ *  "2026-11-25" aren't accidentally converted. */
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+function reviveDates(_key: string, value: unknown): unknown {
+  if (typeof value === "string" && ISO_DATE_RE.test(value)) {
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return value;
+}
+
 function loadSnapshotFromDisk(): BetterAuthDB | null {
   try {
     if (!existsSync(DB_PATH)) return null;
     const raw = readFileSync(DB_PATH, "utf8");
     if (!raw.trim()) return null;
-    const parsed = JSON.parse(raw) as Partial<BetterAuthDB>;
+    const parsed = JSON.parse(raw, reviveDates) as Partial<BetterAuthDB>;
     return {
       user: Array.isArray(parsed.user) ? parsed.user : [],
       session: Array.isArray(parsed.session) ? parsed.session : [],
