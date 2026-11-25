@@ -54,34 +54,30 @@ import {
   INVENTORY_DEPT_LABEL,
   INVENTORY_DEPT_ORDER,
 } from "@/lib/inventory-types";
+import type { DepartmentRecord, RoleRecord } from "@/lib/org-store";
 import { apiPath } from "@/lib/api-path";
 
-const DEPARTMENTS: Department[] = [
-  "Sales",
-  "Finance",
-  "Technical",
-  "IT",
-  "CCM",
-  "HR",
-  "General Manager",
-  "Unassigned",
-];
-
-const ROLES: Role[] = [
-  "SUPER_ADMIN",
-  "SALES_ADMIN",
-  "CCM_ADMIN",
-  "MANAGER",
-  "FINANCE_LEAD",
-  "FINANCIAL_ADMIN",
-  "HR",
-  "VIEWER",
-  "ROSTER_ADMIN",
-  "INVENTORY_ADMIN",
-  "TECH_ADMIN",
-];
-
-export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) {
+export function UserManagementTable({
+  initialUsers,
+  departments,
+  roles,
+}: {
+  initialUsers: User[];
+  /** Pulled live from the org store on the server via /organization's
+   *  CRUD. If empty (shouldn't happen in practice), the seed enum values
+   *  still exist on the server side for backwards compat. */
+  departments: DepartmentRecord[];
+  roles: RoleRecord[];
+}) {
+  // Narrow the dynamic lists to the two props the table reads from.
+  // Names are what get persisted on User.department / User.role; labels
+  // are the pretty display strings.
+  const DEPARTMENT_NAMES: Department[] = departments.map(
+    (d) => d.name as Department,
+  );
+  const ROLE_OPTIONS: Array<{ name: string; label: string }> = roles.map(
+    (r) => ({ name: r.name, label: r.label }),
+  );
   const currentUser = useSessionStore((s) => s.user);
   const [users, setUsers] = useState<User[]>(initialUsers);
   const [q, setQ] = useState("");
@@ -100,13 +96,14 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
   >(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [editRole, setEditRole] = useState<Role>("VIEWER");
-  /** Optional secondary role. Empty string = none — sentinel used because
-   *  Radix Select doesn't distinguish undefined vs "not selected". */
-  const [editSecondaryRole, setEditSecondaryRole] = useState<Role | "">("");
-  /** Optional third role. Super Admin only — see the isSuperAdmin(currentUser)
-   *  guard around its picker below. Same empty-string-means-none sentinel. */
-  const [editThirdRole, setEditThirdRole] = useState<Role | "">("");
+  /** Single role per user — the old secondary/third roles were dropped
+   *  Nov 2026. Role name is the stable identifier (SUPER_ADMIN etc.),
+   *  matched against the dynamic roles list from the org store. */
+  const [editRole, setEditRole] = useState<string>("VIEWER");
+  /** Department picker in edit mode — previously department was
+   *  read-only on this page. The dropdown reads from the dynamic
+   *  departments list (see /organization). */
+  const [editDepartment, setEditDepartment] = useState<Department>("Unassigned");
   /** Which inventory department this user (if INVENTORY_ADMIN) can edit.
    *  Same "" = none sentinel; Super Admin only. */
   const [editInventoryDept, setEditInventoryDept] = useState<InventoryDept | "">("");
@@ -198,16 +195,13 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
     setEditing(u.id);
     setEditName(u.fullName);
     setEditRole(u.role);
-    setEditSecondaryRole(u.secondaryRole ?? "");
-    setEditThirdRole(u.thirdRole ?? "");
+    setEditDepartment(u.department);
     setEditInventoryDept(u.inventoryDept ?? "");
   }
 
   function cancelEdit() {
     setEditing(null);
     setEditName("");
-    setEditSecondaryRole("");
-    setEditThirdRole("");
     setEditInventoryDept("");
   }
 
@@ -240,31 +234,18 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
       toast.error("Name must be at least 2 characters");
       return;
     }
-    // Reject secondary/third === primary, and third === secondary (a user
-    // shouldn't "hold" the same role twice — permission checks would do
-    // the same work anyway).
-    if (editSecondaryRole && editSecondaryRole === editRole) {
-      toast.error("Secondary role must differ from primary role");
-      return;
-    }
-    if (editThirdRole && (editThirdRole === editRole || editThirdRole === editSecondaryRole)) {
-      toast.error("Third role must differ from the primary and secondary roles");
-      return;
-    }
     const res = await fetch(apiPath(`/api/users/${id}`), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fullName: trimmed,
         role: editRole,
-        // Explicit null (not undefined) tells the API "clear the role"
-        // — matches the "None" option in each dropdown. The third-role
-        // field is only ever rendered (and thus only ever non-empty) for
-        // a Super Admin viewer — see the picker below — but the server
-        // enforces this independently too (the whole route is
-        // Super-Admin-gated).
-        secondaryRole: editSecondaryRole === "" ? null : editSecondaryRole,
-        thirdRole: editThirdRole === "" ? null : editThirdRole,
+        department: editDepartment,
+        // One role per user (Nov 2026). Any secondary / third role still
+        // held on a legacy record is explicitly cleared on save so the
+        // permission system stops unioning stale values.
+        secondaryRole: null,
+        thirdRole: null,
         inventoryDept: editInventoryDept === "" ? null : editInventoryDept,
       }),
     });
@@ -368,74 +349,50 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
                       </div>
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
-                      {u.department}
+                      {isEditing ? (
+                        <Select
+                          value={editDepartment}
+                          onValueChange={(v) => setEditDepartment(v as Department)}
+                        >
+                          <SelectTrigger className="w-[180px]" aria-label="Department">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {DEPARTMENT_NAMES.map((d) => (
+                              <SelectItem key={d} value={d}>
+                                {d}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        u.department
+                      )}
                     </TableCell>
                     <TableCell>
                       {isEditing ? (
                         <div className="space-y-1.5">
+                          {/* Single-role picker — the secondary and third role
+                              controls were removed Nov 2026 per the "one role per
+                              user" rule. See lib/org-store.ts for the role list. */}
                           <Select
                             value={editRole}
-                            onValueChange={(v) => setEditRole(v as Role)}
+                            onValueChange={(v) => setEditRole(v)}
                           >
-                            <SelectTrigger className="w-[180px]" aria-label="Primary role">
+                            <SelectTrigger className="w-[180px]" aria-label="Role">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              {ROLES.map((r) => (
-                                <SelectItem key={r} value={r}>
-                                  {ROLE_LABEL[r]}
+                              {ROLE_OPTIONS.map((r) => (
+                                <SelectItem key={r.name} value={r.name}>
+                                  {r.label}
                                 </SelectItem>
                               ))}
                             </SelectContent>
                           </Select>
-                          <Select
-                            value={editSecondaryRole === "" ? "__NONE__" : editSecondaryRole}
-                            onValueChange={(v) =>
-                              setEditSecondaryRole(v === "__NONE__" ? "" : (v as Role))
-                            }
-                          >
-                            <SelectTrigger className="w-[180px]" aria-label="Secondary role (optional)">
-                              <SelectValue placeholder="+ Secondary role (optional)" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="__NONE__">— None —</SelectItem>
-                              {ROLES.filter((r) => r !== editRole).map((r) => (
-                                <SelectItem key={r} value={r}>
-                                  {ROLE_LABEL[r]}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {/* Third role — Super Admin only, both to set and to view being
-                              set. The whole /users page already redirects non-Super-Admins
-                              away (see app/(main)/users/page.tsx), so in practice only a
-                              Super Admin ever reaches this render path; the check here is
-                              defense-in-depth so that invariant isn't the only thing
-                              standing between a lower-privileged viewer and this control. */}
-                          {isSuperAdmin(currentUser) && (
-                            <Select
-                              value={editThirdRole === "" ? "__NONE__" : editThirdRole}
-                              onValueChange={(v) =>
-                                setEditThirdRole(v === "__NONE__" ? "" : (v as Role))
-                              }
-                            >
-                              <SelectTrigger className="w-[180px]" aria-label="Third role (optional, Super Admin only)">
-                                <SelectValue placeholder="+ Third role (Super Admin only)" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="__NONE__">— None —</SelectItem>
-                                {ROLES.filter((r) => r !== editRole && r !== editSecondaryRole).map((r) => (
-                                  <SelectItem key={r} value={r}>
-                                    {ROLE_LABEL[r]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          )}
                           {/* Inventory department scope — only meaningful when this user
-                              holds INVENTORY_ADMIN (primary, secondary, or third), but
-                              always editable by a Super Admin viewer so it can be pre-set
-                              or cleared alongside the role. */}
+                              holds INVENTORY_ADMIN, but always editable by a Super Admin
+                              viewer so it can be pre-set or cleared alongside the role. */}
                           {isSuperAdmin(currentUser) && (
                             <Select
                               value={editInventoryDept === "" ? "__NONE__" : editInventoryDept}
@@ -572,7 +529,13 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
         </CardContent>
       </Card>
 
-      <AddUserDialog open={addOpen} onOpenChange={setAddOpen} onSubmit={handleAddUser} />
+      <AddUserDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onSubmit={handleAddUser}
+        departmentNames={DEPARTMENT_NAMES}
+        roleOptions={ROLE_OPTIONS}
+      />
       <InviteLinkDialog data={inviteLink} onClose={() => setInviteLink(null)} />
 
       {/* Delete confirmation modal */}
@@ -648,6 +611,8 @@ function AddUserDialog({
   open,
   onOpenChange,
   onSubmit,
+  departmentNames,
+  roleOptions,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -658,19 +623,31 @@ function AddUserDialog({
     role: Role;
     jobTitle?: string;
   }) => Promise<void> | void;
+  departmentNames: Department[];
+  roleOptions: Array<{ name: string; label: string }>;
 }) {
+  // Pick safe defaults — "Sales" + "VIEWER" if they exist in the dynamic
+  // lists, otherwise fall back to the first entry so the Select always
+  // mounts with a resolved value. Prevents a Radix "value not in list"
+  // crash if IT deletes the enum defaults from /organization.
+  const defaultDept: Department =
+    (departmentNames.includes("Sales" as Department) ? "Sales" : departmentNames[0]) ??
+    ("Unassigned" as Department);
+  const defaultRole: string =
+    roleOptions.find((r) => r.name === "VIEWER")?.name ?? roleOptions[0]?.name ?? "VIEWER";
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [department, setDepartment] = useState<Department>("Sales");
-  const [role, setRole] = useState<Role>("VIEWER");
+  const [department, setDepartment] = useState<Department>(defaultDept);
+  const [role, setRole] = useState<string>(defaultRole);
   const [jobTitle, setJobTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   function reset() {
     setFullName("");
     setEmail("");
-    setDepartment("Sales");
-    setRole("VIEWER");
+    setDepartment(defaultDept);
+    setRole(defaultRole);
     setJobTitle("");
   }
 
@@ -680,7 +657,7 @@ function AddUserDialog({
       return;
     }
     setSubmitting(true);
-    await onSubmit({ fullName, email, department, role, jobTitle: jobTitle || undefined });
+    await onSubmit({ fullName, email, department, role: role as Role, jobTitle: jobTitle || undefined });
     setSubmitting(false);
     reset();
   }
@@ -739,7 +716,7 @@ function AddUserDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {DEPARTMENTS.map((d) => (
+                  {departmentNames.map((d) => (
                     <SelectItem key={d} value={d}>
                       {d}
                     </SelectItem>
@@ -749,14 +726,14 @@ function AddUserDialog({
             </div>
             <div className="space-y-1.5">
               <Label>Role</Label>
-              <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+              <Select value={role} onValueChange={(v) => setRole(v)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ROLES.map((r) => (
-                    <SelectItem key={r} value={r}>
-                      {ROLE_LABEL[r]}
+                  {roleOptions.map((r) => (
+                    <SelectItem key={r.name} value={r.name}>
+                      {r.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

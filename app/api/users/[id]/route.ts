@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { getUserById, logAudit, upsertUser } from "@/lib/store";
-import type { Role } from "@/lib/types";
+import type { Department, Role } from "@/lib/types";
 import type { InventoryDept } from "@/lib/inventory-types";
 import { INVENTORY_DEPT_LABEL } from "@/lib/inventory-types";
+import { getDepartmentByName } from "@/lib/org-store";
 
 /**
  * PATCH — Super Admin only. Update a user's name and/or roles.
@@ -38,6 +39,7 @@ export async function PATCH(
   const body = (await req.json().catch(() => ({}))) as {
     fullName?: string;
     role?: Role;
+    department?: Department;
     secondaryRole?: Role | null;
     thirdRole?: Role | null;
     inventoryDept?: InventoryDept | null;
@@ -51,6 +53,19 @@ export async function PATCH(
       { error: `inventoryDept must be one of ${Object.keys(INVENTORY_DEPT_LABEL).join(", ")}` },
       { status: 400 },
     );
+  }
+  // Department (when supplied) must resolve to a row in the dynamic
+  // org-store. Not validated against the TS Department union — IT can
+  // add new departments via /organization and those are legitimate
+  // values that haven't yet landed in the enum.
+  if (body.department !== undefined) {
+    const deptRec = getDepartmentByName(body.department);
+    if (!deptRec) {
+      return NextResponse.json(
+        { error: `Unknown department "${body.department}". Add it under Organization → Departments first.` },
+        { status: 400 },
+      );
+    }
   }
 
   // Reject secondary/third === primary, and third === secondary — makes no
@@ -82,6 +97,7 @@ export async function PATCH(
     ...existing,
     ...(body.fullName ? { fullName: body.fullName } : {}),
     ...(body.role ? { role: body.role } : {}),
+    ...(body.department ? { department: body.department } : {}),
     // Explicitly assign so an incoming null actually clears it (spread would
     // just set the key to null, which serializes fine but reads awkward
     // elsewhere; normalise to undefined here).
@@ -98,6 +114,9 @@ export async function PATCH(
   }
   if (body.role && body.role !== existing.role) {
     changes.push(`role: ${existing.role} → ${body.role}`);
+  }
+  if (body.department && body.department !== existing.department) {
+    changes.push(`department: ${existing.department} → ${body.department}`);
   }
   if (body.secondaryRole !== undefined && (body.secondaryRole ?? undefined) !== existing.secondaryRole) {
     changes.push(
