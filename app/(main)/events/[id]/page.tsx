@@ -35,6 +35,7 @@ import {
   kotgDisplayTitle,
   kotgOrganizerLabel,
   mapKotgBookingToEventStatus,
+  normalizeSheetDate,
   projectKotgBookingRow,
   sumShadowBudget,
 } from "@/lib/kotg-projection";
@@ -57,7 +58,15 @@ import {
   canViewAnyInventoryDept,
   canViewInventory,
 } from "@/lib/inventory-permissions";
-import { formatBND, formatDateTime } from "@/lib/utils";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { formatBND, formatDate } from "@/lib/utils";
 
 const DEPT_LABEL: Record<string, string> = {
   SALES: "Sales",
@@ -104,6 +113,51 @@ export default async function EventDetailPage({
   // booking is targeted directly by URL — cancelled bookings shouldn't
   // be reachable through /events/[id] either.
   if (!kotg || !isVisibleBookingStatus(kotg.booking.Status)) notFound();
+
+  // Consolidate every ACTIVE booking sharing this one's EventID. One
+  // logical event in the Magnet DB can span several ServiceBookings
+  // rows (different ServiceName / dates / price per row), and the
+  // detail page shows that whole group — earliest start, latest end,
+  // every row's (Service Type, Notes). When no EventID is set (legacy
+  // bookings) the group is just this booking, so the page degrades
+  // cleanly to the single-row view. The Status === Active filter
+  // follows the spec: Cancelled/Completed rows in the same group are
+  // ignored at group-build time.
+  const currentEventId = kotg.booking.EventID?.trim() ?? "";
+  const eventGroup = currentEventId
+    ? bookings.filter(
+        (b) =>
+          (b.booking.EventID ?? "").trim() === currentEventId &&
+          b.booking.Status.trim().toLowerCase() === "active",
+      )
+    : [kotg];
+  // Guarantee the current booking is in the group even when its own
+  // status is non-Active but the URL targeted it directly — keeps the
+  // "every page renders something" invariant.
+  const group = eventGroup.length > 0 ? eventGroup : [kotg];
+
+  // Earliest start / latest end across the group — date only, since
+  // the time component on the Sheet is unreliable (Magnet-side bug).
+  // normalizeSheetDate returns YYYY-MM-DD, which lexically sorts as
+  // calendar order, so we don't need a Date round-trip.
+  const normalizedStarts = group
+    .map((b) => normalizeSheetDate(b.booking.StartDate))
+    .filter((d): d is string => Boolean(d));
+  const normalizedEnds = group
+    .map((b) => normalizeSheetDate(b.booking.EndDate))
+    .filter((d): d is string => Boolean(d));
+  const earliestStart = normalizedStarts.length
+    ? normalizedStarts.sort()[0]
+    : null;
+  const latestEnd = normalizedEnds.length
+    ? normalizedEnds.sort().reverse()[0]
+    : null;
+
+  // Event name: prefer the joined Events-tab EventName; fall back to
+  // the service/package title so legacy rows without an EventID still
+  // show a readable heading. kotg.event is null when the booking has
+  // no EventID OR the id doesn't resolve to any Events row.
+  const eventName = kotg.event?.EventName?.trim() || kotgDisplayTitle(kotg);
 
   const shadow = getOrCreateShadowEvent(bookingId);
   const row = projectKotgBookingRow(kotg);
@@ -172,8 +226,7 @@ export default async function EventDetailPage({
 
       <PageHeader
         eyebrow={kotg.booking.QuotationNumber || bookingId}
-        title={kotgDisplayTitle(kotg)}
-        description={kotg.booking.Notes || undefined}
+        title={eventName}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {row.isLive && <OnAirPill />}
@@ -208,17 +261,21 @@ export default async function EventDetailPage({
         </Card>
       )}
 
-      {/* Quick facts — pulled straight from the Sheet booking. */}
+      {/* Quick facts — date-only (Sheet time component is unreliable;
+          see normalizeSheetDate / eventGroup compute above). Start and
+          End span the full group when multiple bookings share this
+          EventID. Venue and Client come from the representative row
+          the URL targets. */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <QuickFact
           icon={CalendarClock}
           label="Start"
-          value={formatDateTime(kotg.booking.StartDate)}
+          value={earliestStart ? formatDate(earliestStart) : "TBC"}
         />
         <QuickFact
           icon={CalendarClock}
           label="End"
-          value={formatDateTime(kotg.booking.EndDate)}
+          value={latestEnd ? formatDate(latestEnd) : "TBC"}
         />
         <QuickFact
           icon={MapPin}
@@ -242,7 +299,38 @@ export default async function EventDetailPage({
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <InfoRow label="Service" value={kotg.booking.ServiceName} />
+            {/* Services — one row per booking in this EventID group.
+                Replaces the old single-row Service + Sheet-notes
+                combination. Notes column carries the per-booking
+                shift text Sales keeps in ServiceBookings.Notes
+                (e.g. "9am - 4pm / 2pm - 9:30pm"), which is why the
+                standalone Sheet-notes row below was removed — same
+                data, shown per row. */}
+            <div className="space-y-2">
+              <div className="callsign">Services</div>
+              <div className="rounded-lg border overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[40%]">Service Type</TableHead>
+                      <TableHead>Notes</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {group.map((b) => (
+                      <TableRow key={b.booking.BookingID}>
+                        <TableCell className="font-medium align-top">
+                          {b.booking.ServiceName || "—"}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground align-top whitespace-pre-wrap">
+                          {b.booking.Notes?.trim() || "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
             {kotg.customPackage && (
               <>
                 <InfoRow label="Custom package" value={kotg.customPackage.PackageName} />
@@ -268,7 +356,6 @@ export default async function EventDetailPage({
               label="Confirmation"
               value={kotg.booking.ConfirmationStatus}
             />
-            <InfoRow label="Sheet notes" value={kotg.booking.Notes} />
           </CardContent>
         </Card>
 
