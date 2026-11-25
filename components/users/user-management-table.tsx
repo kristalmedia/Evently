@@ -269,8 +269,21 @@ export function UserManagementTable({ initialUsers }: { initialUsers: User[] }) 
       }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      toast.error(err.error ?? "Could not save");
+      // Surface the actual server reply (if any) + the HTTP status so a
+      // generic 500 no longer hides behind the "Could not save" fallback.
+      // The clone() so we can still .text() if json() throws (Next.js
+      // 500 pages return HTML, which .json() rejects on).
+      const resClone = res.clone();
+      let detail = "";
+      try {
+        const err = (await res.json()) as { error?: string };
+        detail = err.error ?? "";
+      } catch {
+        detail = (await resClone.text().catch(() => "")).slice(0, 200);
+      }
+      const label = detail ? `${res.status}: ${detail}` : `${res.status}: Could not save`;
+      console.error("[user save] failed:", res.status, detail);
+      toast.error(label);
       return;
     }
     const { user } = await res.json();
