@@ -78,6 +78,27 @@ export function UserManagementTable({
   const ROLE_OPTIONS: Array<{ name: string; label: string }> = roles.map(
     (r) => ({ name: r.name, label: r.label }),
   );
+  // Lookup for the ROLE column badge. Dynamic roles added via
+  // /organization aren't in the static ROLE_LABEL dict in
+  // lib/permissions.ts (that's keyed on the hard-coded Role union),
+  // so looking a dynamic name up there returns undefined and the
+  // badge renders empty — which is what Zaki saw with "Admin" on
+  // Choon Ling. Falling back to this map (built from the dynamic
+  // list) first, then the static dict, then the raw name covers
+  // every case including legacy roles that have since been deleted
+  // from /organization (we still show the stored string so the row
+  // isn't blank).
+  const DYNAMIC_ROLE_LABEL: Record<string, string> = Object.fromEntries(
+    roles.map((r) => [r.name, r.label]),
+  );
+  function labelForRole(name: string | undefined): string {
+    if (!name) return "";
+    return (
+      DYNAMIC_ROLE_LABEL[name] ??
+      (ROLE_LABEL as Record<string, string>)[name] ??
+      name
+    );
+  }
   const currentUser = useSessionStore((s) => s.user);
   const [users, setUsers] = useState<User[]>(initialUsers);
   const [q, setQ] = useState("");
@@ -417,11 +438,11 @@ export function UserManagementTable({
                       ) : (
                         <div className="flex flex-col items-start gap-1">
                           <Badge variant={u.role === "SUPER_ADMIN" ? "amber" : "signal"}>
-                            {ROLE_LABEL[u.role]}
+                            {labelForRole(u.role)}
                           </Badge>
                           {u.secondaryRole && (
                             <Badge variant="outline" className="text-[0.62rem]">
-                              + {ROLE_LABEL[u.secondaryRole]}
+                              + {labelForRole(u.secondaryRole)}
                             </Badge>
                           )}
                           {/* Third role is Super-Admin-set but visible to anyone who can
@@ -429,7 +450,7 @@ export function UserManagementTable({
                               editing is). */}
                           {u.thirdRole && (
                             <Badge variant="outline" className="text-[0.62rem]">
-                              + {ROLE_LABEL[u.thirdRole]}
+                              + {labelForRole(u.thirdRole)}
                             </Badge>
                           )}
                           {u.inventoryDept && (
