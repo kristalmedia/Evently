@@ -3,7 +3,6 @@ import { getSession } from "@/lib/auth";
 import { canEditHr, canEditHrOvertime } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
-  markConfirmedNotified,
   markHrComplete,
   updateShadowEvent,
 } from "@/lib/shadow-events";
@@ -12,8 +11,6 @@ import type {
   OvertimeLine,
 } from "@/lib/shadow-events-types";
 import { logAudit } from "@/lib/store";
-import { getKotgBookingsWithClients } from "@/lib/google-sheets";
-import { announceConfirmedEvent } from "@/lib/event-notifications";
 
 /** Departments whose staff are eligible for overtime. Matched
  *  case-sensitively against User.department (values in lib/types.ts). */
@@ -92,36 +89,11 @@ export async function PUT(
   });
 
   // Only canEditHr users can mark HR complete; a Finance Lead OT edit
-  // must not implicitly close the HR block on them.
+  // must not implicitly close the HR block on them. The "event
+  // confirmed" fan-out that used to fire here has been removed
+  // (see lib/event-notifications.ts) pending the notification rewrite.
   if (body.complete === true && canMealOrComplete) {
     next = markHrComplete(bookingId, user.id);
-
-    // Immediate "event confirmed" fan-out attempt. Guarded by
-    // markConfirmedNotified so it only fires once per booking — and
-    // safely coexists with the reconciliation-loop retry in
-    // lib/kotg-sync.ts, which fires on the next page visit if this
-    // attempt fails or if HR marked complete before this code shipped.
-    if (next.eventlyStatus === "PUBLISHED" && markConfirmedNotified(bookingId)) {
-      try {
-        const bookings = await getKotgBookingsWithClients();
-        const b = bookings.find((x) => x.booking.BookingID === bookingId);
-        if (b) {
-          void announceConfirmedEvent(b).catch((err) => {
-            console.error(
-              `announceConfirmedEvent failed for ${bookingId}:`,
-              err,
-            );
-          });
-        }
-      } catch (err) {
-        // Sheet outage — reconcile will retry on next visit since the
-        // flag was set atomically above. Nothing to unwind.
-        console.error(
-          `Sheet fetch failed for confirmed-event notification ${bookingId}:`,
-          err,
-        );
-      }
-    }
   }
 
   const mealCount = Object.values(mealTicks).reduce(

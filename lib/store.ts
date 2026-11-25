@@ -38,6 +38,17 @@ function seed(): Store {
 
 export const store: Store = g.__kristal_store ?? (g.__kristal_store = seed());
 
+// Nov 2026 strip: automatic event-notification fan-outs were removed
+// pending a rewrite of Evently's notification settings. Any stale
+// records left in memory from before the strip (the "14 unread
+// notifications about events that already happened" bug) are wiped
+// on module load so they don't keep surfacing on the Notifications
+// page or in the top-bar badge. HMR reloads this file frequently in
+// dev, so this doubles as a continuous no-op clear — harmless because
+// no caller creates notifications any more. REMOVE this line when the
+// notification system is rebuilt.
+store.notifications.clear();
+
 // ─── User queries ──────────────────────────────────────────────────────────
 export function getAllUsers(): User[] {
   return Array.from(store.users.values()).sort((a, b) =>
