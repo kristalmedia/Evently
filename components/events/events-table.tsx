@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpDown, MapPin, Search } from "lucide-react";
+import { ArrowUpDown, Eye, MapPin, Pencil, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,13 +21,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { PriorityBadge } from "@/components/shared/priority-badge";
-import { OnAirPill, Callsign } from "@/components/shared/broadcast-marks";
+import { OnAirPill } from "@/components/shared/broadcast-marks";
 import { EVENT_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/utils";
 import type { EventListRow, EventStatus } from "@/lib/types";
 
-type SortKey = "title" | "startDate" | "status" | "priority";
+/** Column sort keys. Event Type / Priority / Details were dropped from
+ *  the table (Nov 2026 cleanup), so the only sortable columns left are
+ *  the ones that correspond to a stable backing field on EventListRow:
+ *  Event Name, Date (startDate), and Status. */
+type SortKey = "eventName" | "startDate" | "status";
 
 /** Status filter value. COMPLETED is intentionally not an option here —
  *  the /events server page strips end-date-in-past rows BEFORE handing
@@ -85,15 +88,15 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
     }
     const sorted = [...list].sort((a, b) => {
       let cmp = 0;
-      if (sortKey === "title") cmp = a.title.localeCompare(b.title);
+      if (sortKey === "eventName")
+        cmp = (a.eventName ?? a.title).localeCompare(b.eventName ?? b.title);
       else if (sortKey === "startDate")
         cmp = +new Date(a.startDate) - +new Date(b.startDate);
       else if (sortKey === "status") cmp = a.status.localeCompare(b.status);
-      else if (sortKey === "priority") cmp = a.priority.localeCompare(b.priority);
       return sortDir === "asc" ? cmp : -cmp;
     });
     return sorted;
-  }, [q, status, sortKey, sortDir, rows]);
+  }, [q, status, month, sortKey, sortDir, rows]);
 
   function toggleSort(k: SortKey) {
     if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc");
@@ -172,17 +175,15 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
             <TableRow>
               {/* Event ID / Event Name — joined from the Events tab via
                   booking.EventID. Both render a dash for legacy rows
-                  with no EventID. Placed before Event Type so the
-                  logical event reads first, then its "what kind of
-                  booking" sub-identifier. */}
+                  with no EventID. Event Type / Priority / Details
+                  dropped Nov 2026; Actions column replaces Details. */}
               <TableHead>Event ID</TableHead>
-              <TableHead>Event Name</TableHead>
               <TableHead>
                 <button
-                  onClick={() => toggleSort("title")}
+                  onClick={() => toggleSort("eventName")}
                   className="inline-flex items-center gap-1 hover:text-foreground"
                 >
-                  Event Type <ArrowUpDown className="h-3 w-3" />
+                  Event Name <ArrowUpDown className="h-3 w-3" />
                 </button>
               </TableHead>
               <TableHead className="hidden md:table-cell">Venue</TableHead>
@@ -203,21 +204,13 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
                   Status <ArrowUpDown className="h-3 w-3" />
                 </button>
               </TableHead>
-              <TableHead className="hidden sm:table-cell">
-                <button
-                  onClick={() => toggleSort("priority")}
-                  className="inline-flex items-center gap-1 hover:text-foreground"
-                >
-                  Priority <ArrowUpDown className="h-3 w-3" />
-                </button>
-              </TableHead>
-              <TableHead className="text-right">Details</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">
                   No events match your filters.
                 </TableCell>
               </TableRow>
@@ -236,23 +229,28 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
                       <span className="opacity-60">—</span>
                     )}
                   </TableCell>
-                  <TableCell className="text-sm max-w-[200px]">
+                  <TableCell className="text-sm max-w-[260px]">
                     {row.eventName ? (
-                      <span title={row.eventName} className="block truncate">
-                        {row.eventName}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground opacity-60">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Link href={`/events/${row.id}`} className="block space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{row.title}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          title={row.eventName}
+                          className="font-medium truncate"
+                        >
+                          {row.eventName}
+                        </span>
                         {row.isLive && <OnAirPill />}
                       </div>
-                      <Callsign value={row.refNo} />
-                    </Link>
+                    ) : (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          title={row.title}
+                          className="font-medium truncate text-muted-foreground"
+                        >
+                          {row.title}
+                        </span>
+                        {row.isLive && <OnAirPill />}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
                     <div className="flex items-center gap-1.5">
@@ -276,16 +274,34 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
                   <TableCell>
                     <StatusBadge status={row.status} />
                   </TableCell>
-                  <TableCell className="hidden sm:table-cell">
-                    <PriorityBadge priority={row.priority} />
-                  </TableCell>
                   <TableCell className="text-right">
-                    <Button asChild variant="ghost" size="sm" className="gap-1">
-                      <Link href={`/events/${row.id}`}>
+                    {/* Edit goes to the event detail page (the edit
+                        surface). View is disabled pending the Reports
+                        page rework — once that lands, View becomes
+                        the read-only presentation route. */}
+                    <div className="inline-flex items-center gap-1 justify-end">
+                      <Button
+                        asChild
+                        variant="outline"
+                        size="sm"
+                        className="gap-1"
+                      >
+                        <Link href={`/events/${row.id}`}>
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Link>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="gap-1"
+                        disabled
+                        title="View will be enabled once the Reports page rework ships."
+                      >
+                        <Eye className="h-3.5 w-3.5" />
                         View
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </Button>
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))

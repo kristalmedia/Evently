@@ -159,6 +159,24 @@ export default async function EventDetailPage({
   // no EventID OR the id doesn't resolve to any Events row.
   const eventName = kotg.event?.EventName?.trim() || kotgDisplayTitle(kotg);
 
+  // Total price across every ACTIVE row in the group — explicit
+  // filter rather than reusing `group` because the targeted-row
+  // fallback above can slip a non-Active booking in. Price in the
+  // Sheet is a hand-typed string ("4400", "4,400", "BND 4400"), so
+  // we strip anything that isn't a digit, dot, or minus before
+  // Number.parseFloat. Invalid / blank → 0, which keeps the sum
+  // meaningful even when some rows have no price filled in.
+  const totalActivePrice = group
+    .filter(
+      (b) => b.booking.Status.trim().toLowerCase() === "active",
+    )
+    .reduce((sum, b) => {
+      const n = Number.parseFloat(
+        (b.booking.Price ?? "").replace(/[^\d.-]/g, ""),
+      );
+      return sum + (Number.isFinite(n) ? n : 0);
+    }, 0);
+
   const shadow = getOrCreateShadowEvent(bookingId);
   const row = projectKotgBookingRow(kotg);
   const showBudget = canViewBudget(user);
@@ -347,7 +365,14 @@ export default async function EventDetailPage({
               </>
             )}
             {showBudget && !kotg.customPackage && (
-              <InfoRow label="Booking price" value={kotg.booking.Price || "—"} />
+              <InfoRow
+                label={group.length > 1 ? "Total price (Active rows)" : "Booking price"}
+                value={
+                  totalActivePrice > 0
+                    ? formatBND(totalActivePrice)
+                    : kotg.booking.Price || "—"
+                }
+              />
             )}
             <InfoRow label="Quantity" value={kotg.booking.Quantity} />
             <InfoRow label="Days of week" value={kotg.booking.DaysOfWeek} />
