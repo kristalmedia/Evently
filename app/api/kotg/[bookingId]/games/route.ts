@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { hasRole } from "@/lib/permissions";
+import { lockedResponse } from "@/lib/event-lock";
+import { canEditSalesBlocks } from "@/lib/kotg-permissions";
 import {
   clearGamesSelection,
   setGamesSelection,
@@ -50,11 +51,14 @@ export async function PUT(
   const session = await getSession();
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
-  if (!hasRole(user, "SALES_ADMIN")) {
+  if (!canEditSalesBlocks(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const { bookingId } = await params;
+  const locked = lockedResponse(bookingId);
+  if (locked) return locked;
+
   const body = (await req.json().catch(() => ({}))) as { selectedGames?: unknown };
   const selectedGames = sanitizeSelection(body.selectedGames);
 
@@ -83,11 +87,14 @@ export async function DELETE(
   const session = await getSession();
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
-  if (!hasRole(user, "SALES_ADMIN")) {
+  if (!canEditSalesBlocks(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const { bookingId } = await params;
+  const locked = lockedResponse(bookingId);
+  if (locked) return locked;
+
   const updated = clearGamesSelection(bookingId, user.id);
   logAudit({
     kind: "STATUS_CHANGED",

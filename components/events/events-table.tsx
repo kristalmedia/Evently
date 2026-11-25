@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { ApprovalButton } from "@/components/events/approval-button";
 import { OnAirPill } from "@/components/shared/broadcast-marks";
 import { EVENT_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/utils";
@@ -39,7 +40,17 @@ type SortKey = "eventName" | "startDate" | "status";
  *  Dashboard's Recent-events panel and on /reports. */
 type StatusFilter = EventStatus | "ALL";
 
-export function EventsTable({ rows }: { rows: EventListRow[] }) {
+export function EventsTable({
+  rows,
+  canEdit,
+  canApprove,
+}: {
+  rows: EventListRow[];
+  /** Admin / Super Admin: show Edit buttons. */
+  canEdit: boolean;
+  /** Manager: show Review & Approve / Revoke Approval instead of Edit. */
+  canApprove: boolean;
+}) {
   const [q, setQ] = useState("");
   // Default: show every (non-past) row. Users typically want to see
   // the whole ongoing+upcoming pipeline at once; the narrower status
@@ -280,17 +291,27 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
                         page rework — once that lands, View becomes
                         the read-only presentation route. */}
                     <div className="inline-flex items-center gap-1 justify-end">
-                      <Button
-                        asChild
-                        variant="outline"
-                        size="sm"
-                        className="gap-1"
-                      >
-                        <Link href={`/events/${row.id}`}>
-                          <Pencil className="h-3.5 w-3.5" />
-                          Edit
-                        </Link>
-                      </Button>
+                      {canEdit && (
+                        <Button
+                          asChild
+                          variant="outline"
+                          size="sm"
+                          className="gap-1"
+                        >
+                          <Link href={`/events/${row.id}`}>
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </Link>
+                        </Button>
+                      )}
+                      {canApprove && (
+                        <ApprovalButton
+                          bookingId={row.id}
+                          approved={row.status === "APPROVED"}
+                          eventName={row.eventName || row.title}
+                          variant="table"
+                        />
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"

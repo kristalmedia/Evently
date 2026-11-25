@@ -16,15 +16,6 @@ import type {
 import type { RosterSlot } from "@/lib/types";
 import { apiPath } from "@/lib/api-path";
 
-const DEPT_LABEL: Record<ShadowDeptKey, string> = {
-  SALES: "Sales",
-  FINANCE: "Finance",
-  TECH: "Technical",
-  IT: "IT",
-  CCM: "CCM",
-  HR: "HR",
-};
-
 function makeSlotId(): string {
   return `slot_${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -65,19 +56,10 @@ export function DeptRosterEditor({
   const [busy, setBusy] = useState(false);
   const { users } = useDirectoryUsers();
 
-  // Suggest this dept's own users first in the picker (Sales manager
-  // most likely wants a Sales staffer). Everyone else follows so cross-
-  // dept borrowing still works with a scroll.
-  const deptDeptMap: Record<ShadowDeptKey, string> = {
-    SALES: "Sales",
-    FINANCE: "Finance",
-    TECH: "Technical",
-    IT: "IT",
-    CCM: "CCM",
-    HR: "HR",
-  };
+  // Suggest this department's own users first in the picker; everyone
+  // else follows so cross-department borrowing still works.
   const sortedUsers = useMemo(() => {
-    const own = deptDeptMap[deptKey];
+    const own = deptKey;
     return [...users].sort((a, b) => {
       const aOwn = a.department === own ? 0 : 1;
       const bOwn = b.department === own ? 0 : 1;
@@ -130,8 +112,8 @@ export function DeptRosterEditor({
       if (!res.ok) throw new Error((await res.json()).error ?? "Failed");
       toast.success(
         complete
-          ? `${DEPT_LABEL[deptKey]} roster marked complete`
-          : `${DEPT_LABEL[deptKey]} roster saved as draft`,
+          ? `${deptKey} roster marked complete`
+          : `${deptKey} roster saved as draft`,
         { position: "bottom-center" },
       );
       router.refresh();
@@ -148,7 +130,7 @@ export function DeptRosterEditor({
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base flex items-center justify-between gap-2">
-          <span>{DEPT_LABEL[deptKey]} roster</span>
+          <span>{deptKey}</span>
           {initial.completed ? (
             <span className="text-xs font-normal text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -276,7 +258,7 @@ export function DeptRosterEditor({
                   onClick={() => {
                     if (
                       !confirm(
-                        `Mark ${DEPT_LABEL[deptKey]} roster complete? This publishes it and moves the workflow forward — you can still come back and edit it afterward if something needs correcting. When every department completes, HR unlocks next.`,
+                        `Mark ${deptKey} roster complete? This publishes it and moves the workflow forward — you can still come back and edit it afterward if something needs correcting. When every department that started a roster has completed it, HR unlocks next.`,
                       )
                     ) {
                       return;

@@ -3,7 +3,7 @@ import type {
   EventInventoryTick,
   InventoryDept,
 } from "./inventory-types";
-import { EMPTY_TICK, INVENTORY_DEPT_LABEL, INVENTORY_DEPT_ORDER } from "./inventory-types";
+import { EMPTY_TICK } from "./inventory-types";
 
 /**
  * CSV + PDF export for the inventory checklist. Both run client-side so
@@ -68,10 +68,15 @@ function bool(v: boolean): string {
   return v ? "Yes" : "No";
 }
 
+/** Groups items by owning department, preserving the order in which
+ *  departments first appear in `items` (callers pass items already in
+ *  display order). */
 function groupByDept(items: CatalogItem[]): Map<InventoryDept, CatalogItem[]> {
   const grouped = new Map<InventoryDept, CatalogItem[]>();
-  for (const dept of INVENTORY_DEPT_ORDER) grouped.set(dept, []);
-  for (const item of items) grouped.get(item.dept)?.push(item);
+  for (const item of items) {
+    if (!grouped.has(item.dept)) grouped.set(item.dept, []);
+    grouped.get(item.dept)!.push(item);
+  }
   return grouped;
 }
 
@@ -95,8 +100,7 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
   const grouped = groupByDept(bundle.items);
   const start = bundle.startDate?.trim() || "TBC";
   const end = bundle.endDate?.trim() || "TBC";
-  for (const dept of INVENTORY_DEPT_ORDER) {
-    const items = grouped.get(dept) ?? [];
+  for (const [dept, items] of grouped) {
     for (const item of items) {
       const t = tickFor(bundle, item.id);
       lines.push(
@@ -104,7 +108,7 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
           bundle.displayTitle,
           start,
           end,
-          INVENTORY_DEPT_LABEL[dept],
+          dept,
           item.name,
           bool(t.required),
           String(t.quantity),
@@ -165,11 +169,10 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
 
   let cursorY = headerY + 28;
   const grouped = groupByDept(bundle.items);
-  for (const dept of INVENTORY_DEPT_ORDER) {
-    const items = grouped.get(dept) ?? [];
+  for (const [dept, items] of grouped) {
     if (items.length === 0) continue;
     doc.setFontSize(12);
-    doc.text(INVENTORY_DEPT_LABEL[dept], 40, cursorY);
+    doc.text(dept, 40, cursorY);
     cursorY += 8;
     autoTable(doc, {
       startY: cursorY,
@@ -263,7 +266,7 @@ export function exportDeptCatalogCsv(dept: InventoryDept, items: CatalogItem[]):
     );
   }
   const csv = "﻿" + lines.join("\r\n") + "\r\n";
-  const filename = `evently-inventory-${safeFilename(INVENTORY_DEPT_LABEL[dept])}-${todayStamp()}.csv`;
+  const filename = `evently-inventory-${safeFilename(dept)}-${todayStamp()}.csv`;
   download(new Blob([csv], { type: "text/csv;charset=utf-8" }), filename);
 }
 
@@ -282,7 +285,7 @@ export async function exportDeptCatalogPdf(
 
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
   doc.setFontSize(16);
-  doc.text(`${INVENTORY_DEPT_LABEL[dept]} inventory catalog`, 40, 40);
+  doc.text(`${dept} inventory catalog`, 40, 40);
   doc.setFontSize(10);
   doc.text(`Generated ${new Date().toLocaleString("en-GB")}`, 40, 60);
   doc.text(`${items.length} item${items.length === 1 ? "" : "s"}`, 40, 76);
@@ -301,6 +304,6 @@ export async function exportDeptCatalogPdf(
     margin: { left: 40, right: 40 },
   });
 
-  const filename = `evently-inventory-${safeFilename(INVENTORY_DEPT_LABEL[dept])}-${todayStamp()}.pdf`;
+  const filename = `evently-inventory-${safeFilename(dept)}-${todayStamp()}.pdf`;
   doc.save(filename);
 }

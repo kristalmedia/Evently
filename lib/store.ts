@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_CATEGORIES } from "./constants";
 import { SEED_EVENTS, SEED_USERS, SEED_VENUES } from "./mock-data";
 import { makeId } from "./utils";
+import { loadSnapshot, registerSnapshot } from "./persist";
 
 /**
  * Module-scoped in-memory store, anchored to globalThis so HMR doesn't
@@ -27,8 +28,23 @@ type Store = {
 
 const g = globalThis as unknown as { __kristal_store?: Store };
 
+function seedUsers(): Map<string, User> {
+  // Persisted directory wins (role / department edits made on the Users
+  // page survive restarts). Seed users missing from the snapshot — e.g.
+  // a new account added to lib/mock-data.ts later — are appended.
+  const snap = loadSnapshot<User[]>("users");
+  const users = new Map<string, User>();
+  if (Array.isArray(snap)) for (const u of snap) users.set(u.id, u);
+  const emails = new Set(Array.from(users.values()).map((u) => u.email.toLowerCase()));
+  for (const u of SEED_USERS) {
+    if (users.has(u.id) || emails.has(u.email.toLowerCase())) continue;
+    users.set(u.id, u);
+  }
+  return users;
+}
+
 function seed(): Store {
-  const users = new Map(SEED_USERS.map((u) => [u.id, u]));
+  const users = seedUsers();
   const events = new Map(SEED_EVENTS.map((e) => [e.id, e]));
   const venues = new Map(SEED_VENUES.map((v) => [v.id, v]));
   const categories = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
@@ -37,6 +53,10 @@ function seed(): Store {
 }
 
 export const store: Store = g.__kristal_store ?? (g.__kristal_store = seed());
+
+registerSnapshot("users", () =>
+  Array.from((g.__kristal_store ?? store).users.values()),
+);
 
 // Nov 2026 strip: automatic event-notification fan-outs were removed
 // pending a rewrite of Evently's notification settings. Any stale

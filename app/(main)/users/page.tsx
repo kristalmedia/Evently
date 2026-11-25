@@ -8,7 +8,9 @@ import { listDepartments, listRoles } from "@/lib/org-store";
 
 export default async function UsersPage() {
   const { user } = await requireSession();
-  if (!can(user, "users.manage")) redirect("/dashboard");
+  // Every rule role can view the directory; only Super Admin manages it.
+  if (!can(user, "users.view")) redirect("/dashboard");
+  const canManage = can(user, "users.manage");
 
   const users = getAllUsers();
   // Dynamic lists for the Department + Role pickers. See
@@ -21,12 +23,17 @@ export default async function UsersPage() {
       <PageHeader
         eyebrow="IT Administration"
         title="User management"
-        description="All Kristal Media staff with system access. Add new users to invite them via email — they'll appear as Invited until they set up their password."
+        description={
+          canManage
+            ? "All Kristal Media staff with system access. Add new users to invite them via email — they'll appear as Invited until they set up their password."
+            : "All Kristal Media staff with system access (read-only)."
+        }
       />
       <UserManagementTable
         initialUsers={users}
         departments={departments}
         roles={roles}
+        canManage={canManage}
       />
     </div>
   );

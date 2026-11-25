@@ -13,26 +13,6 @@ import type { ShadowDeptKey, ShadowEventRecord } from "@/lib/shadow-events-types
 import type { RosterSlot } from "@/lib/types";
 import { apiPath } from "@/lib/api-path";
 
-/** Manager-owned dept keys — matches MANAGER_DEPT_KEYS in
- *  lib/shadow-events.ts (importing that module here would drag the
- *  server-only in-memory store into the client bundle). */
-const MANAGER_DEPT_KEYS_LOCAL: readonly ShadowDeptKey[] = [
-  "SALES",
-  "FINANCE",
-  "TECH",
-  "IT",
-  "CCM",
-] as const;
-
-const DEPT_LABEL: Record<ShadowDeptKey, string> = {
-  SALES: "Sales",
-  FINANCE: "Finance",
-  TECH: "Technical",
-  IT: "IT",
-  CCM: "CCM",
-  HR: "HR",
-};
-
 /** One editable row in the unified confirmed-roster table — carries the
  *  slot's own fields plus the dept it belongs to (so the client can
  *  regroup back to per-dept blocks when saving). */
@@ -58,9 +38,10 @@ function makeSlotId(): string {
  *  so this table reads the same way. */
 function flattenRoster(
   rosterByDept: ShadowEventRecord["rosterByDept"],
+  departments: readonly string[],
 ): EditableRow[] {
   const rows: EditableRow[] = [];
-  for (const deptKey of MANAGER_DEPT_KEYS_LOCAL) {
+  for (const deptKey of departments) {
     const block = rosterByDept[deptKey];
     if (!block) continue;
     for (const slot of block.slots) {
@@ -90,14 +71,21 @@ function flattenRoster(
 export function ConfirmedRosterEditor({
   bookingId,
   rosterByDept,
-  canEdit,
+  departments,
+  editableDepts,
 }: {
   bookingId: string;
   rosterByDept: ShadowEventRecord["rosterByDept"];
-  canEdit: boolean;
+  /** Departments whose shifts this viewer may see. */
+  departments: string[];
+  /** Departments whose shifts this viewer may edit (empty = read-only;
+   *  also empty while the event is approved/locked). */
+  editableDepts: string[];
 }) {
   const router = useRouter();
-  const [rows, setRows] = useState<EditableRow[]>(() => flattenRoster(rosterByDept));
+  const canEdit = editableDepts.length > 0;
+  const editableSet = useMemo(() => new Set(editableDepts), [editableDepts]);
+  const [rows, setRows] = useState<EditableRow[]>(() => flattenRoster(rosterByDept, departments));
   const [busy, setBusy] = useState(false);
   const { users } = useDirectoryUsers();
 
@@ -142,7 +130,7 @@ export function ConfirmedRosterEditor({
       ...prev,
       {
         rowId: makeRowId(),
-        deptKey: "SALES",
+        deptKey: editableDepts[0] ?? "",
         slot: {
           id: makeSlotId(),
           date: new Date().toISOString().slice(0, 10),
@@ -164,8 +152,9 @@ export function ConfirmedRosterEditor({
   async function save() {
     setBusy(true);
     try {
+      // Only the departments this viewer may edit are written back.
       const grouped = new Map<ShadowDeptKey, RosterSlot[]>();
-      for (const deptKey of MANAGER_DEPT_KEYS_LOCAL) grouped.set(deptKey, []);
+      for (const deptKey of editableDepts) grouped.set(deptKey, []);
       for (const row of rows) {
         const list = grouped.get(row.deptKey);
         if (list) list.push(row.slot);
@@ -217,8 +206,7 @@ export function ConfirmedRosterEditor({
       <CardContent className="space-y-3">
         {!canEdit && (
           <div className="rounded-md border border-muted bg-muted/30 p-3 text-xs text-muted-foreground">
-            Read-only — only Managers, HR, or Super Admin can make
-            last-minute changes to a confirmed event&apos;s roster.
+            Read-only.
           </div>
         )}
 
@@ -248,10 +236,11 @@ export function ConfirmedRosterEditor({
                       sortedUsers.find((u) => u.id === r.slot.staffUserId)?.fullName ??
                       r.slot.staffUserId ??
                       "—";
+                      const rowEditable = editableSet.has(r.deptKey);
                     return (
                       <tr key={r.rowId} className="border-t">
                         <td className="px-2 py-1.5">
-                          {canEdit ? (
+                          {rowEditable ? (
                             <select
                               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
                               value={r.deptKey}
@@ -262,20 +251,20 @@ export function ConfirmedRosterEditor({
                               }
                               aria-label="Department"
                             >
-                              {MANAGER_DEPT_KEYS_LOCAL.map((k) => (
+                              {editableDepts.map((k) => (
                                 <option key={k} value={k}>
-                                  {DEPT_LABEL[k]}
+                                  {k}
                                 </option>
                               ))}
                             </select>
                           ) : (
                             <span className="text-muted-foreground uppercase text-xs font-mono">
-                              {DEPT_LABEL[r.deptKey]}
+                              {r.deptKey}
                             </span>
                           )}
                         </td>
                         <td className="px-2 py-1.5">
-                          {canEdit ? (
+                          {rowEditable ? (
                             <select
                               className="h-8 w-48 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm truncate"
                               value={r.slot.staffUserId ?? ""}
@@ -304,7 +293,7 @@ export function ConfirmedRosterEditor({
                           )}
                         </td>
                         <td className="px-2 py-1.5">
-                          {canEdit ? (
+                          {rowEditable ? (
                             <Input
                               type="date"
                               value={r.slot.date}
@@ -318,7 +307,7 @@ export function ConfirmedRosterEditor({
                           )}
                         </td>
                         <td className="px-2 py-1.5">
-                          {canEdit ? (
+                          {rowEditable ? (
                             <Input
                               type="time"
                               value={r.slot.start}
@@ -332,7 +321,7 @@ export function ConfirmedRosterEditor({
                           )}
                         </td>
                         <td className="px-2 py-1.5">
-                          {canEdit ? (
+                          {rowEditable ? (
                             <Input
                               type="time"
                               value={r.slot.end}
@@ -345,7 +334,7 @@ export function ConfirmedRosterEditor({
                             <span className="font-mono text-xs">{r.slot.end}</span>
                           )}
                         </td>
-                        {canEdit && (
+                        {rowEditable && (
                           <td className="px-2 py-1.5">
                             <Button
                               variant="ghost"
@@ -371,13 +360,14 @@ export function ConfirmedRosterEditor({
                   sortedUsers.find((u) => u.id === r.slot.staffUserId)?.fullName ??
                   r.slot.staffUserId ??
                   "—";
+                  const rowEditable = editableSet.has(r.deptKey);
                 return (
                   <div key={r.rowId} className="rounded-md border p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-[0.7rem] text-muted-foreground font-mono uppercase">
-                        {DEPT_LABEL[r.deptKey]}
+                        {r.deptKey}
                       </div>
-                      {canEdit && (
+                      {rowEditable && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -388,7 +378,7 @@ export function ConfirmedRosterEditor({
                         </Button>
                       )}
                     </div>
-                    {canEdit ? (
+                    {rowEditable ? (
                       <>
                         <select
                           className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -400,9 +390,9 @@ export function ConfirmedRosterEditor({
                           }
                           aria-label="Department"
                         >
-                          {MANAGER_DEPT_KEYS_LOCAL.map((k) => (
+                          {editableDepts.map((k) => (
                             <option key={k} value={k}>
-                              {DEPT_LABEL[k]}
+                              {k}
                             </option>
                           ))}
                         </select>

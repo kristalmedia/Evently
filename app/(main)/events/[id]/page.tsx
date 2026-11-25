@@ -8,6 +8,7 @@ import {
   Coins,
   DollarSign,
   Info,
+  LockKeyhole,
   MapPin,
   Phone,
   User as UserIcon,
@@ -18,13 +19,21 @@ import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { OnAirPill } from "@/components/shared/broadcast-marks";
 import { requireSession } from "@/lib/auth";
-import { canViewBudget, hasRole, isSuperAdmin } from "@/lib/permissions";
+import {
+  canApproveEvent,
+  canEditEvent,
+  canViewBudget,
+  isSuperAdmin,
+} from "@/lib/permissions";
 import { getAllUsers } from "@/lib/store";
 import {
-  canEditConfirmedRoster,
   canEditDept,
   canEditHr,
   canEditHrOvertime,
+  canEditSalesBlocks,
+  canSeeHrBlock,
+  canSeeSalesBlocks,
+  OWNER_DEPARTMENT,
   visibleDeptKeysForShadow,
 } from "@/lib/kotg-permissions";
 import { getKotgBookingsWithClients } from "@/lib/google-sheets";
@@ -41,7 +50,7 @@ import {
 } from "@/lib/kotg-projection";
 import {
   getOrCreateShadowEvent,
-  MANAGER_DEPT_KEYS,
+  rosterDepartmentNames,
 } from "@/lib/shadow-events";
 import type { ShadowEventEventlyStatus } from "@/lib/shadow-events-types";
 import { EMPTY_AUTHORITY_APPROVAL, EMPTY_GAMES_SELECTION } from "@/lib/shadow-events-types";
@@ -55,9 +64,11 @@ import { EventInventoryView } from "@/components/inventory/event-inventory-view"
 import { listCatalogItems, getEventInventory } from "@/lib/inventory-store";
 import { EVENT_STATUSES } from "@/lib/constants";
 import {
+  canEditInventoryDept,
   canViewAnyInventoryDept,
-  canViewInventory,
+  visibleInventoryDeptsForUser,
 } from "@/lib/inventory-permissions";
+import { ApprovalButton } from "@/components/events/approval-button";
 import {
   Table,
   TableBody,
@@ -67,15 +78,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBND, formatDate } from "@/lib/utils";
-
-const DEPT_LABEL: Record<string, string> = {
-  SALES: "Sales",
-  FINANCE: "Finance",
-  TECH: "Technical",
-  IT: "IT",
-  CCM: "CCM",
-  HR: "HR",
-};
 
 const EVENTLY_STATUS_LABEL: Record<ShadowEventEventlyStatus, string> = {
   ACTIVE: "Active — awaiting Managers",
@@ -185,7 +187,17 @@ export default async function EventDetailPage({
     kotg.booking.Status,
     shadow.eventlyStatus,
     kotg.booking.EndDate,
+    shadow.approval?.approved === true,
   );
+
+  // Manager approval lock: every input and write endpoint on the event is
+  // locked for every role (Super Admin included) until a Manager revokes.
+  const locked = shadow.approval?.approved === true;
+  // Edit mode = Admin / Super Admin on an unlocked event. Viewer and
+  // Manager always get View mode.
+  const editMode = canEditEvent(user) && !locked;
+  const showApproval = canApproveEvent(user);
+  const allDepartments = rosterDepartmentNames();
 
   // Flat cross-dept roster for the HR editor — every slot from every
   // dept, with the staff user resolved server-side so the client can
@@ -195,7 +207,7 @@ export default async function EventDetailPage({
   const allUsers = getAllUsers();
   const usersById = new Map(allUsers.map((u) => [u.id, u]));
   const flatRoster: FlatRosterRow[] = [];
-  for (const deptKey of MANAGER_DEPT_KEYS) {
+  for (const deptKey of allDepartments) {
     const block = shadow.rosterByDept[deptKey];
     if (!block) continue;
     for (const slot of block.slots) {
@@ -203,7 +215,7 @@ export default async function EventDetailPage({
       flatRoster.push({
         slotId: slot.id,
         deptKey,
-        deptLabel: DEPT_LABEL[deptKey] ?? deptKey,
+        deptLabel: deptKey,
         staffUserId: slot.staffUserId ?? "",
         staffName: staff?.fullName ?? (slot.staffUserId || ""),
         staffDept: staff?.department ?? "",
@@ -227,8 +239,13 @@ export default async function EventDetailPage({
   // inventory card is hidden entirely from users with no accessible
   // depts.
   const canSeeInventory = canViewAnyInventoryDept(user);
+  const inventorySections = visibleInventoryDeptsForUser(user).map((dept) => ({
+    dept,
+    canEdit: !locked && canEditInventoryDept(user, dept),
+  }));
+  const inventoryVisible = new Set(inventorySections.map((s) => s.dept));
   const inventoryItems = canSeeInventory
-    ? listCatalogItems().filter((item) => canViewInventory(user, item.dept))
+    ? listCatalogItems().filter((item) => inventoryVisible.has(item.dept))
     : [];
   const inventoryRecord = getEventInventory(bookingId);
 
@@ -249,9 +266,35 @@ export default async function EventDetailPage({
           <div className="flex flex-wrap items-center gap-2">
             {row.isLive && <OnAirPill />}
             <StatusBadge status={status} />
+            <span className="rounded-md border px-2 py-0.5 text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground">
+              {editMode ? "Edit mode" : "View mode"}
+            </span>
+            {showApproval && (
+              <ApprovalButton
+                bookingId={bookingId}
+                approved={locked}
+                eventName={eventName}
+                variant="page"
+              />
+            )}
           </div>
         }
       />
+
+      {locked && (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/[0.06] p-4 text-sm">
+          <LockKeyhole className="h-4 w-4 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+          <div>
+            <div className="font-medium">Approved — locked for editing</div>
+            <div className="text-xs text-muted-foreground">
+              {shadow.approval?.updatedByName
+                ? "Approved by " + shadow.approval.updatedByName + " on " + new Date(shadow.approval.updatedAt).toLocaleString("en-GB") + ". "
+                : ""}
+              All fields are read-only for every role until a Manager revokes the approval.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Evently workflow banner hides once the booking is Confirmed —
           from that point on the page shows the unified "Who's working"
@@ -274,7 +317,7 @@ export default async function EventDetailPage({
                 </span>
               )}
             </div>
-            <DeptCompletionGrid shadow={shadow} />
+            <DeptCompletionGrid shadow={shadow} departments={allDepartments} />
           </CardContent>
         </Card>
       )}
@@ -459,11 +502,17 @@ export default async function EventDetailPage({
               breakdown, the workflow banner and the HR editor all
               step aside so the confirmed-event view stays clean. */}
       {shadow.eventlyStatus === "PUBLISHED" ? (
-        <ConfirmedRosterEditor
-          bookingId={bookingId}
-          rosterByDept={shadow.rosterByDept}
-          canEdit={canEditConfirmedRoster(user)}
-        />
+        (() => {
+          const visible = visibleDeptKeysForShadow(user);
+          return (
+            <ConfirmedRosterEditor
+              bookingId={bookingId}
+              rosterByDept={shadow.rosterByDept}
+              departments={visible}
+              editableDepts={locked ? [] : visible.filter((d) => canEditDept(user, d))}
+            />
+          );
+        })()
       ) : (
         (() => {
           const visibleDepts = visibleDeptKeysForShadow(user, shadow.eventlyStatus);
@@ -480,7 +529,7 @@ export default async function EventDetailPage({
                       slots: [],
                       staff: [],
                     };
-                  const editable = canEditDept(user, deptKey, shadow.eventlyStatus);
+                  const editable = !locked && canEditDept(user, deptKey, shadow.eventlyStatus);
                   return (
                     <DeptRosterEditor
                       key={deptKey}
@@ -502,7 +551,8 @@ export default async function EventDetailPage({
           Post-confirmation the roster becomes the primary surface via
           ConfirmedRosterEditor above; the HR block is put away. */}
       {shadow.eventlyStatus === "HR_UNLOCKED" &&
-        canViewBudget(user) && (
+        canViewBudget(user) &&
+        canSeeHrBlock(user) && (
           <HrEditor
             bookingId={bookingId}
             bundleInfo={{
@@ -514,14 +564,14 @@ export default async function EventDetailPage({
             initialMealTicks={shadow.hr.mealTicks}
             initialOvertime={shadow.hr.overtime}
             completed={shadow.hr.completed}
-            readOnly={!canEditHr(user, shadow.eventlyStatus)}
-            otReadOnly={!canEditHrOvertime(user, shadow.eventlyStatus)}
+            readOnly={locked || !canEditHr(user, shadow.eventlyStatus)}
+            otReadOnly={locked || !canEditHrOvertime(user, shadow.eventlyStatus)}
             viewerDiagnostic={{
               role: user.role,
               secondaryRole: user.secondaryRole,
               eventlyStatus: shadow.eventlyStatus,
               isSuperAdmin: isSuperAdmin(user),
-              isHr: hasRole(user, "HR"),
+              isHr: user.department === OWNER_DEPARTMENT.HR,
             }}
           />
         )}
@@ -593,17 +643,27 @@ export default async function EventDetailPage({
           initialInventoryDates={shadow.inventoryDates}
           items={inventoryItems}
           initialTicks={inventoryRecord.ticks}
+          sections={inventorySections}
+          locked={locked}
         />
       )}
 
       {/* Authority Approval — Sales-only. Gated here so the section
           doesn't render at all for non-Sales viewers (the API also
           enforces the same gate). Everyone else never sees this card. */}
-      {hasRole(user, "SALES_ADMIN") && (
-        <AuthorityApprovalEditor
-          bookingId={bookingId}
-          initial={shadow.authorityApproval ?? EMPTY_AUTHORITY_APPROVAL}
-        />
+      {canSeeSalesBlocks(user) && (
+        // fieldset disables every native input + button inside when the
+        // viewer can't edit (Manager / Viewer / other-dept Admin) or the
+        // event is approved.
+        <fieldset
+          disabled={locked || !canEditSalesBlocks(user)}
+          className="contents"
+        >
+          <AuthorityApprovalEditor
+            bookingId={bookingId}
+            initial={shadow.authorityApproval ?? EMPTY_AUTHORITY_APPROVAL}
+          />
+        </fieldset>
       )}
 
       {/* Optional Games — Sales edits, everyone else sees the saved
@@ -612,7 +672,8 @@ export default async function EventDetailPage({
           feature. */}
       {(() => {
         const games = shadow.games ?? EMPTY_GAMES_SELECTION;
-        const canEditGames = hasRole(user, "SALES_ADMIN");
+        if (!canSeeSalesBlocks(user)) return null;
+        const canEditGames = !locked && canEditSalesBlocks(user);
         if (!canEditGames && games.selectedGames.length === 0) return null;
         return (
           <GamesSelectionEditor
@@ -622,6 +683,20 @@ export default async function EventDetailPage({
           />
         );
       })()}
+
+      {showApproval && (
+        <div className="flex items-center justify-end gap-3 border-t pt-4">
+          <span className="text-xs text-muted-foreground">
+            {locked ? "This event is approved and locked." : "Reviewed everything above?"}
+          </span>
+          <ApprovalButton
+            bookingId={bookingId}
+            approved={locked}
+            eventName={eventName}
+            variant="page"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -631,12 +706,14 @@ export default async function EventDetailPage({
  *  lives outside Evently now). */
 function DeptCompletionGrid({
   shadow,
+  departments,
 }: {
   shadow: import("@/lib/shadow-events-types").ShadowEventRecord;
+  departments: string[];
 }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-      {MANAGER_DEPT_KEYS.map((k) => {
+      {departments.map((k) => {
         const dept = shadow.rosterByDept[k];
         // "Done" requires BOTH completed=true AND actual slots in the
         // roster — same invariant computeEventlyStatus enforces. A
@@ -651,7 +728,7 @@ function DeptCompletionGrid({
         return (
           <CompletionChip
             key={k}
-            label={DEPT_LABEL[k] ?? k}
+            label={k}
             state={completed ? "done" : started ? "in-progress" : "not-started"}
           />
         );

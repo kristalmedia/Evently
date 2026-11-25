@@ -6,7 +6,6 @@ import {
   getCatalogItem,
   updateCatalogItem,
 } from "@/lib/inventory-store";
-import { INVENTORY_DEPT_LABEL } from "@/lib/inventory-types";
 import { logAudit } from "@/lib/store";
 
 /**
@@ -89,7 +88,7 @@ export async function PATCH(
       logAudit({
         kind: "STATUS_CHANGED",
         actor: user,
-        details: `Inventory: ${INVENTORY_DEPT_LABEL[item.dept]} / "${item.name}" updated — ${changes.join("; ")}`,
+        details: `Inventory: ${item.dept} / "${item.name}" updated — ${changes.join("; ")}`,
       });
     }
   }
@@ -124,7 +123,7 @@ export async function DELETE(
   logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
-    details: `Inventory: removed custom item "${item.name}" from ${INVENTORY_DEPT_LABEL[item.dept]}`,
+    details: `Inventory: removed custom item "${item.name}" from ${item.dept}`,
   });
   return NextResponse.json({ ok: true });
 }

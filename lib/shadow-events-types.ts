@@ -107,16 +107,21 @@ export interface DeptRoster {
   staff: StaffLine[];
 }
 
-/** Standard DEPT_ROSTER keys the Managers can hold rosters for.
- *  Mirror of `visibleRosterDeptKeys` returns in lib/permissions.ts,
- *  minus the DJ pool (which is shared, not owned by a department). */
-export type ShadowDeptKey =
-  | "SALES"
-  | "FINANCE"
-  | "TECH"
-  | "IT"
-  | "CCM"
-  | "HR";
+/** Roster block key = the registered Department NAME (e.g. "Sales",
+ *  "Technical"), as managed on the Organization page. Previously a fixed
+ *  code union (SALES / TECH / …); legacy keys are migrated on read in
+ *  lib/shadow-events.ts. Department renames cascade to these keys. */
+export type ShadowDeptKey = string;
+
+/** Manager approval lock. While `approved` is true every input and
+ *  write endpoint on the event is locked for every role (Super Admin
+ *  included) until a Manager revokes it. */
+export interface EventApproval {
+  approved: boolean;
+  updatedAt: string;
+  updatedByUserId: string;
+  updatedByName: string;
+}
 
 export interface ShadowEventRecord {
   bookingId: string;
@@ -182,6 +187,8 @@ export interface ShadowEventRecord {
    *  Does NOT change the event's own dates on the Sheet or anywhere
    *  else in the app. Edit gated by canEditAnyInventoryDept. */
   inventoryDates?: InventoryDateRange;
+  /** Manager approval lock — see EventApproval. */
+  approval?: EventApproval;
   createdAt: string;
   updatedAt: string;
 }

@@ -7,7 +7,21 @@ import {
   getDepartmentByName,
   updateDepartment,
 } from "@/lib/org-store";
-import { getAllUsers, logAudit } from "@/lib/store";
+import { getAllUsers, logAudit, upsertUser } from "@/lib/store";
+import { reassignCatalogDepartment } from "@/lib/inventory-store";
+import { renameRosterDepartment } from "@/lib/shadow-events";
+import { UNASSIGNED_DEPARTMENT } from "@/lib/org-store";
+
+/** Move every user in department `from` to `to`. Returns the count. */
+function moveUsers(from: string, to: string): number {
+  let n = 0;
+  for (const u of getAllUsers()) {
+    if (u.department !== from) continue;
+    upsertUser({ ...u, department: to });
+    n += 1;
+  }
+  return n;
+}
 
 export async function PATCH(
   req: Request,
@@ -45,10 +59,15 @@ export async function PATCH(
     );
   }
   const updated = updateDepartment(id, name);
+  // Cascade: users, inventory ownership and roster cards are all keyed
+  // by department NAME, so they follow the rename.
+  const usersMoved = moveUsers(existing.name, name);
+  const assetsMoved = reassignCatalogDepartment(existing.name, name);
+  renameRosterDepartment(existing.name, name);
   logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
-    details: `Organization: renamed department "${existing.name}" → "${name}"`,
+    details: `Organization: renamed department "${existing.name}" → "${name}" (${usersMoved} users, ${assetsMoved} assets carried over)`,
   });
   return NextResponse.json({ department: updated });
 }
@@ -77,17 +96,17 @@ export async function DELETE(
   // Delete goes through either way — the UI's confirm dialog quotes this
   // number back so IT doesn't nuke a dept out from under 20 live users by
   // accident.
-  const inUse = getAllUsers().filter(
-    (u) => u.department === existing.name,
-  ).length;
   const ok = deleteDepartment(id);
   if (!ok) {
     return NextResponse.json({ error: "Delete failed." }, { status: 500 });
   }
+  // Users and assets of a deleted department fall back to Unassigned.
+  const inUse = moveUsers(existing.name, UNASSIGNED_DEPARTMENT);
+  const assetsMoved = reassignCatalogDepartment(existing.name, UNASSIGNED_DEPARTMENT);
   logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
-    details: `Organization: deleted department "${existing.name}" (was held by ${inUse} user${inUse === 1 ? "" : "s"})`,
+    details: `Organization: deleted department "${existing.name}" (${inUse} user${inUse === 1 ? "" : "s"} and ${assetsMoved} asset${assetsMoved === 1 ? "" : "s"} moved to Unassigned)`,
   });
   return NextResponse.json({ ok: true, usersAffected: inUse });
 }

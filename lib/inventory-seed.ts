@@ -1,4 +1,10 @@
-import type { CatalogItem, InventoryDept } from "./inventory-types";
+import type { CatalogItem } from "./inventory-types";
+import { LEGACY_INVENTORY_DEPT } from "./inventory-types";
+
+// Seed sections use the legacy section codes so item ids stay stable
+// (inv_<slug>_NN); buildSeedCatalog maps each code to its owning
+// registered department via LEGACY_INVENTORY_DEPT.
+type SeedSection = "SALES_AND_EVENT" | "TECH_OPS" | "CCM_TECH_OPS" | "IT" | "OTHERS";
 
 /**
  * The pre-populated master item list per inventory department. Matches
@@ -12,7 +18,7 @@ import type { CatalogItem, InventoryDept } from "./inventory-types";
  * so the same id lands on the same item every time).
  */
 
-const SEED: Record<InventoryDept, string[]> = {
+const SEED: Record<SeedSection, string[]> = {
   // Previously two separate checklists — "Sales" and "Events" — merged
   // Nov 2026 into one shared tracking array under "Sales & Event", kept
   // in the original order (Events items first, then Sales items) so the
@@ -95,7 +101,7 @@ const SEED: Record<InventoryDept, string[]> = {
   ],
 };
 
-const DEPT_SLUG: Record<InventoryDept, string> = {
+const DEPT_SLUG: Record<SeedSection, string> = {
   SALES_AND_EVENT: "sales_and_event",
   TECH_OPS: "techops",
   CCM_TECH_OPS: "ccmtechops",
@@ -104,7 +110,7 @@ const DEPT_SLUG: Record<InventoryDept, string> = {
 };
 
 /** Deterministic id — see the module doc comment for why not random. */
-export function seedItemId(dept: InventoryDept, index: number): string {
+export function seedItemId(dept: SeedSection, index: number): string {
   return `inv_${DEPT_SLUG[dept]}_${String(index + 1).padStart(2, "0")}`;
 }
 
@@ -112,10 +118,11 @@ export function seedItemId(dept: InventoryDept, index: number): string {
 export function buildSeedCatalog(): CatalogItem[] {
   const now = new Date().toISOString();
   const rows: CatalogItem[] = [];
-  for (const dept of Object.keys(SEED) as InventoryDept[]) {
-    SEED[dept].forEach((name, idx) => {
+  for (const section of Object.keys(SEED) as SeedSection[]) {
+    const dept = LEGACY_INVENTORY_DEPT[section];
+    SEED[section].forEach((name, idx) => {
       rows.push({
-        id: seedItemId(dept, idx),
+        id: seedItemId(section, idx),
         dept,
         name,
         isSeed: true,

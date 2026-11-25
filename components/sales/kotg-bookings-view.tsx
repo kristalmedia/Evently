@@ -18,7 +18,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/empty-state";
-import { isVisibleBookingStatus } from "@/lib/kotg-projection";
+import { isVisibleBookingStatus } from "@/lib/kotg-client";
 import type { KotgBookingWithClient } from "@/lib/google-sheets-types";
 import { apiPath } from "@/lib/api-path";
 

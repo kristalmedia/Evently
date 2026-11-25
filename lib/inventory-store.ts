@@ -5,6 +5,8 @@ import type {
   InventoryDept,
 } from "./inventory-types";
 import { buildSeedCatalog } from "./inventory-seed";
+import { LEGACY_INVENTORY_DEPT } from "./inventory-types";
+import { loadSnapshot, registerSnapshot } from "./persist";
 
 /**
  * In-memory store for the inventory feature — one global catalog (item
@@ -23,13 +25,64 @@ const g = globalThis as unknown as {
   };
 };
 
+type InventorySnapshot = { catalog?: CatalogItem[]; events?: EventInventoryRecord[] };
+
 function state(): { catalog: Map<string, CatalogItem>; events: Map<string, EventInventoryRecord> } {
   if (!g.__kristal_inventory) {
+    const snap = loadSnapshot<InventorySnapshot>("inventory");
     const catalog = new Map<string, CatalogItem>();
-    for (const item of buildSeedCatalog()) catalog.set(item.id, item);
-    g.__kristal_inventory = { catalog, events: new Map() };
+    const events = new Map<string, EventInventoryRecord>();
+    if (snap?.catalog) {
+      for (const item of snap.catalog) catalog.set(item.id, item);
+    } else {
+      for (const item of buildSeedCatalog()) catalog.set(item.id, item);
+    }
+    if (snap?.events) for (const r of snap.events) events.set(r.bookingId, r);
+    g.__kristal_inventory = { catalog, events };
+  }
+  // Idempotent migration: items owned by a legacy section code
+  // (SALES_AND_EVENT, TECH_OPS, …) move to the registered department that
+  // replaced it (Sales, Technical, CCM, IT, Unassigned).
+  const cat = g.__kristal_inventory.catalog;
+  for (const [id, item] of cat) {
+    const mapped = LEGACY_INVENTORY_DEPT[item.dept];
+    if (mapped && mapped !== item.dept) cat.set(id, { ...item, dept: mapped });
   }
   return g.__kristal_inventory;
+}
+
+registerSnapshot("inventory", () => {
+  const s = g.__kristal_inventory;
+  if (!s) return undefined;
+  return {
+    catalog: Array.from(s.catalog.values()),
+    events: Array.from(s.events.values()),
+  };
+});
+
+/** Move ownership of one item to another department. Returns null when
+ *  the id doesn't exist. Per-event ticks are keyed by item id, so they
+ *  follow the item to its new department. */
+export function transferCatalogItem(id: string, toDept: string): CatalogItem | null {
+  const s = state();
+  const existing = s.catalog.get(id);
+  if (!existing) return null;
+  const next: CatalogItem = { ...existing, dept: toDept, updatedAt: new Date().toISOString() };
+  s.catalog.set(id, next);
+  return next;
+}
+
+/** Cascade a department rename / delete: every item owned by `fromDept`
+ *  moves to `toDept`. Returns the number of items moved. */
+export function reassignCatalogDepartment(fromDept: string, toDept: string): number {
+  const s = state();
+  let n = 0;
+  for (const [id, item] of s.catalog) {
+    if (item.dept !== fromDept) continue;
+    s.catalog.set(id, { ...item, dept: toDept, updatedAt: new Date().toISOString() });
+    n += 1;
+  }
+  return n;
 }
 
 function makeCustomId(): string {

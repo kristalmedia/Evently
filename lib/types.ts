@@ -29,6 +29,7 @@
  */
 export type Role =
   | "SUPER_ADMIN"
+  | "ADMIN"
   | "SALES_ADMIN"
   | "CCM_ADMIN"
   | "MANAGER"
@@ -40,16 +41,10 @@ export type Role =
   | "INVENTORY_ADMIN"
   | "TECH_ADMIN";
 
-export type Department =
-  | "Sales"
-  | "Finance"
-  | "Technical"
-  | "IT"
-  | "CCM"
-  | "HR"
-  | "General Manager"
-  /** Placeholder for accounts auto-provisioned via Microsoft Entra ID sign-in — a Super Admin should assign a real department. */
-  | "Unassigned";
+/** A registered department NAME (Organization page — lib/org-store.ts).
+ *  Dynamic, so typed as string. "Unassigned" is the built-in catch-all
+ *  that Entra auto-provisioned accounts land in. */
+export type Department = string;
 
 export type VerificationStatus = "INVITED" | "VERIFIED";
 
@@ -138,7 +133,10 @@ export type Permission =
   | "reports.view"
   | "notifications.view"
   | "inventory.view"
-  | "inventory.edit";
+  | "inventory.edit"
+  | "users.view"
+  | "org.view"
+  | "events.approve";
 
 // ─── Event Concept (mirrors the KM-EVT-CONCEPT-v1 template) ────────────────
 

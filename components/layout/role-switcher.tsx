@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { roleDisplay } from "@/lib/permissions";
 import type { User } from "@/lib/types";
 import { useSessionStore } from "@/stores/session-store";
 import { apiPath } from "@/lib/api-path";
@@ -53,7 +53,7 @@ export function RoleSwitcher() {
       const { session } = await res.json();
       useSessionStore.getState().setUser(session.user);
       toast.success(`Signed in as ${session.user.fullName}`, {
-        description: ROLE_LABEL[session.user.role as keyof typeof ROLE_LABEL],
+        description: roleDisplay(session.user.role),
       });
       router.refresh();
     } catch {
@@ -92,12 +92,20 @@ export function RoleSwitcher() {
       <DropdownMenuContent align="end" className="w-72 max-h-[70vh] overflow-y-auto">
         <DropdownMenuLabel>Test as another user</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {(["SUPER_ADMIN", "SALES_ADMIN", "CCM_ADMIN", "MANAGER", "FINANCE_LEAD", "FINANCIAL_ADMIN", "HR", "VIEWER"] as const).map(
+        {[
+          "SUPER_ADMIN",
+          "ADMIN",
+          "MANAGER",
+          "VIEWER",
+          ...Object.keys(byRole).filter(
+            (r) => !["SUPER_ADMIN", "ADMIN", "MANAGER", "VIEWER"].includes(r),
+          ),
+        ].map(
           (role) =>
             (byRole[role]?.length ?? 0) > 0 && (
               <div key={role}>
                 <DropdownMenuLabel className="text-[0.62rem]">
-                  {ROLE_LABEL[role]}
+                  {roleDisplay(role)}
                 </DropdownMenuLabel>
                 {byRole[role].map((u) => (
                   <DropdownMenuItem

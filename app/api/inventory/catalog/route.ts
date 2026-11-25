@@ -9,15 +9,9 @@ import {
   addCatalogItem,
   listCatalogItems,
 } from "@/lib/inventory-store";
-import type { InventoryDept } from "@/lib/inventory-types";
-import { INVENTORY_DEPT_LABEL } from "@/lib/inventory-types";
+import { getDepartmentByName } from "@/lib/org-store";
 import { logAudit } from "@/lib/store";
 
-const VALID_DEPTS = Object.keys(INVENTORY_DEPT_LABEL) as InventoryDept[];
-
-function isInventoryDept(v: unknown): v is InventoryDept {
-  return typeof v === "string" && (VALID_DEPTS as string[]).includes(v);
-}
 
 /** GET — catalog items filtered to the depts this caller is allowed to
  *  view. Under the new rule view and modify go together, so a user who
@@ -45,12 +39,14 @@ export async function POST(req: Request) {
     dept?: unknown;
     name?: unknown;
   };
-  if (!isInventoryDept(body.dept)) {
+  const deptRec = typeof body.dept === "string" ? getDepartmentByName(body.dept) : null;
+  if (!deptRec) {
     return NextResponse.json(
-      { error: `dept must be one of ${VALID_DEPTS.join(", ")}` },
+      { error: "dept must be a registered department name." },
       { status: 400 },
     );
   }
+  const dept = deptRec.name;
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name.length < 1 || name.length > 200) {
     return NextResponse.json(
@@ -58,14 +54,14 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (!canEditInventoryDept(user, body.dept)) {
+  if (!canEditInventoryDept(user, dept)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const item = addCatalogItem({ dept: body.dept, name });
+  const item = addCatalogItem({ dept, name });
   logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
-    details: `Inventory: added custom item "${item.name}" to ${INVENTORY_DEPT_LABEL[item.dept]}`,
+    details: `Inventory: added custom item "${item.name}" to ${item.dept}`,
   });
   return NextResponse.json({ item });
 }

@@ -7,6 +7,8 @@ import type {
   ShadowEventEventlyStatus,
   ShadowEventRecord,
 } from "./shadow-events-types";
+import { loadSnapshot, registerSnapshot } from "./persist";
+import { orderedDepartmentNames } from "./org-store";
 
 /**
  * In-memory store for shadow event records — the Evently-only fields layered
@@ -21,24 +23,89 @@ const g = globalThis as unknown as {
   __kristal_shadow_events?: Map<string, ShadowEventRecord>;
 };
 
+/** Pre-Nov-2026 roster blocks were keyed by fixed codes. Rosters are now
+ *  keyed by the registered Department name; old keys are renamed on read. */
+const LEGACY_ROSTER_KEY: Record<string, string> = {
+  SALES: "Sales",
+  FINANCE: "Finance",
+  TECH: "Technical",
+  IT: "IT",
+  CCM: "CCM",
+  HR: "HR",
+};
+
+function migrateRecord(rec: ShadowEventRecord): ShadowEventRecord {
+  const keys = Object.keys(rec.rosterByDept ?? {});
+  if (!keys.some((k) => k in LEGACY_ROSTER_KEY && LEGACY_ROSTER_KEY[k] !== k)) return rec;
+  const next: ShadowEventRecord["rosterByDept"] = {};
+  for (const [k, v] of Object.entries(rec.rosterByDept)) {
+    const name = LEGACY_ROSTER_KEY[k] ?? k;
+    if (v) next[name] = v;
+  }
+  return { ...rec, rosterByDept: next };
+}
+
 function store(): Map<string, ShadowEventRecord> {
   if (!g.__kristal_shadow_events) {
-    g.__kristal_shadow_events = new Map();
+    const map = new Map<string, ShadowEventRecord>();
+    const snap = loadSnapshot<ShadowEventRecord[]>("shadow-events");
+    if (Array.isArray(snap)) for (const r of snap) map.set(r.bookingId, r);
+    g.__kristal_shadow_events = map;
+  }
+  // Idempotent legacy-key migration (covers records created by an older
+  // build that are still in the live process).
+  for (const [id, rec] of g.__kristal_shadow_events) {
+    const m = migrateRecord(rec);
+    if (m !== rec) g.__kristal_shadow_events.set(id, m);
   }
   return g.__kristal_shadow_events;
 }
 
-/** Every Manager-owned department. Order defines UI enumeration; the
- *  workflow-advancement check treats them as an unordered set. HR is NOT
- *  in this list — HR's own block (`shadow.hr`) is what unlocks after all
- *  of these are marked complete. */
-export const MANAGER_DEPT_KEYS: readonly ShadowDeptKey[] = [
-  "SALES",
-  "FINANCE",
-  "TECH",
-  "IT",
-  "CCM",
-] as const;
+registerSnapshot("shadow-events", () =>
+  g.__kristal_shadow_events
+    ? Array.from(g.__kristal_shadow_events.values())
+    : undefined,
+);
+
+/** Every registered department, in display order — one roster card each. */
+export function rosterDepartmentNames(): string[] {
+  return orderedDepartmentNames();
+}
+
+/** Cascade a department rename into every roster block key. */
+export function renameRosterDepartment(oldName: string, newName: string): void {
+  const s = store();
+  for (const [id, rec] of s) {
+    const block = rec.rosterByDept[oldName];
+    if (!block) continue;
+    const next = { ...rec.rosterByDept };
+    delete next[oldName];
+    next[newName] = block;
+    s.set(id, { ...rec, rosterByDept: next });
+  }
+}
+
+/** Set / clear the Manager approval lock on one booking. */
+export function setEventApproval(
+  bookingId: string,
+  approved: boolean,
+  actor: { id: string; fullName: string },
+): ShadowEventRecord {
+  return updateShadowEvent(bookingId, {
+    approval: {
+      approved,
+      updatedAt: new Date().toISOString(),
+      updatedByUserId: actor.id,
+      updatedByName: actor.fullName,
+    },
+  });
+}
+
+/** True when the booking is Manager-approved and therefore read-only for
+ *  everyone. Every write endpoint checks this. */
+export function isEventLocked(bookingId: string): boolean {
+  return store().get(bookingId)?.approval?.approved === true;
+}
 
 function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
@@ -288,15 +355,18 @@ export function computeEventlyStatus(record: ShadowEventRecord): ShadowEventEven
   // belt-and-braces check here protects against any legacy records
   // written before that enforcement landed, where `completed: true` may
   // have persisted alongside an emptied slots array.
-  const managersDone = MANAGER_DEPT_KEYS.every((k) => {
-    const r = record.rosterByDept[k];
-    return r?.completed === true && r.slots.length > 0;
-  });
-  const managersStarted = MANAGER_DEPT_KEYS.some((k) => {
-    const r = record.rosterByDept[k];
-    if (!r) return false;
-    return r.slots.length > 0 || r.staff.length > 0;
-  });
+  // Departments are dynamic now (Organization page), and not every
+  // department staffs every event — so "Managers done" means: at least
+  // one department roster is complete, and every department that STARTED
+  // a roster (has shifts) has completed it.
+  const blocks = Object.values(record.rosterByDept).filter(
+    (r): r is NonNullable<typeof r> => !!r,
+  );
+  const started = blocks.filter((r) => r.slots.length > 0 || r.staff.length > 0);
+  const managersStarted = started.length > 0;
+  const managersDone =
+    blocks.some((r) => r.completed === true && r.slots.length > 0) &&
+    started.every((r) => r.completed === true && r.slots.length > 0);
 
   if (record.hr.completed) return "PUBLISHED";
   if (managersDone) return "HR_UNLOCKED";

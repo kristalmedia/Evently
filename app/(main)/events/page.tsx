@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { EventsTable } from "@/components/events/events-table";
 import { requireSession } from "@/lib/auth";
+import { canApproveEvent, canEditEvent } from "@/lib/permissions";
 import { getKotgBookingsWithClients } from "@/lib/google-sheets";
 import { reconcileKotgBookings } from "@/lib/kotg-sync";
 import {
@@ -12,7 +13,7 @@ import {
 import type { KotgBookingWithClient } from "@/lib/google-sheets-types";
 
 export default async function EventsPage() {
-  await requireSession();
+  const { user } = await requireSession();
   // Source of truth: KOTG bookings from the Sales sheet — Evently no longer
   // owns event creation, that's a Sales-team responsibility living in the
   // Sheet. Every booking projects into the EventListRow shape the existing
@@ -55,7 +56,11 @@ export default async function EventsPage() {
           description="No KOTG bookings have been added to the Sales sheet yet."
         />
       ) : (
-        <EventsTable rows={rows} />
+        <EventsTable
+          rows={rows}
+          canEdit={canEditEvent(user)}
+          canApprove={canApproveEvent(user)}
+        />
       )}
     </div>
   );

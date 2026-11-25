@@ -5,6 +5,10 @@ import type {
   ShadowEventRecord,
 } from "./shadow-events-types";
 import { getShadowEvent } from "./shadow-events";
+import { addOneDayISO, fullCalendarEnd, isVisibleBookingStatus } from "./kotg-client";
+
+// Re-exported so existing server-side imports keep working.
+export { addOneDayISO, fullCalendarEnd, isVisibleBookingStatus };
 
 /**
  * Projection layer — turns a Sheet-sourced KOTG booking (plus, when it
@@ -19,13 +23,6 @@ import { getShadowEvent } from "./shadow-events";
  *  audit) but every list — dashboard, calendar, events, reports, event
  *  detail — filters them out via `filterVisibleBookings`. Matched
  *  case-insensitively + trimmed. */
-const HIDDEN_SHEET_STATUSES = new Set(["cancelled", "canceled"]);
-
-/** Predicate: is this Sheet-Status value one Evently should surface? */
-export function isVisibleBookingStatus(sheetStatus: string): boolean {
-  return !HIDDEN_SHEET_STATUSES.has(sheetStatus.trim().toLowerCase());
-}
-
 /** Convenience: drop every booking whose Sheet Status is Cancelled.
  *  Every Evently list page should route the raw fetch through this before
  *  handing rows to the UI. */
@@ -153,6 +150,9 @@ export function mapKotgBookingToEventStatus(
   sheetStatus: string,
   eventlyStatus: ShadowEventEventlyStatus | undefined,
   rawEndDate?: string,
+  /** Manager approval lock (shadow.approval.approved). Approved events
+   *  report APPROVED until their end date passes. */
+  approved?: boolean,
 ): EventStatus {
   const s = sheetStatus.trim().toLowerCase();
   if (s === "cancelled" || s === "canceled") return "CANCELLED";
@@ -164,6 +164,7 @@ export function mapKotgBookingToEventStatus(
   // after the event ends; the dashboard needs to reflect real calendar
   // time, not the stale cell.
   if (isEndDateInPast(rawEndDate)) return "COMPLETED";
+  if (approved) return "APPROVED";
 
   if (s !== "active") return "UPCOMING";
 
@@ -225,6 +226,7 @@ export function projectKotgBookingRow(
     booking.booking.Status,
     shadow?.eventlyStatus,
     booking.booking.EndDate,
+    shadow?.approval?.approved === true,
   );
   const now = Date.now();
   // Same day-first-date pitfall as projectKotgCalendarItem — go through
@@ -303,37 +305,12 @@ export function projectKotgCalendarItem(
       booking.booking.Status,
       shadow?.eventlyStatus,
       booking.booking.EndDate,
+      shadow?.approval?.approved === true,
     ),
     category: inferKotgCategory(booking),
     description: booking.booking.Notes || undefined,
     venue: booking.booking.LocationDetails || undefined,
   };
-}
-
-/** Advance a YYYY-MM-DD date by one calendar day. Used to translate the
- *  Sheet's inclusive end-date convention into the exclusive-next-day
- *  form FullCalendar's all-day events expect. Works in UTC because the
- *  input is a bare date string (no timezone offset on record), so we
- *  round-trip through UTC getters to avoid a DST or tz-boundary shift. */
-export function addOneDayISO(ymd: string): string {
-  const d = new Date(`${ymd}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return ymd;
-  d.setUTCDate(d.getUTCDate() + 1);
-  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-}
-
-/** The FullCalendar-ready end value for a calendar item — the Sheet's
- *  inclusive end + 1 day for multi-day events (so every day in the
- *  span renders explicitly), or undefined for a single-day/no-end
- *  event (FullCalendar renders the single day without the shift).
- *  Consumed by the EventsCalendar component. */
-export function fullCalendarEnd(
-  start: string | undefined,
-  end: string | undefined,
-): string | undefined {
-  if (!end || !start) return undefined;
-  if (end <= start) return undefined;
-  return addOneDayISO(end);
 }
 
 /** Group key for merging bookings into a single dashboard event.
@@ -434,6 +411,9 @@ export function projectGroupedKotgBookingRow(
   else if (anyLive) status = inProgress?.status ?? repRow.status;
   else if (inProgress) status = inProgress.status;
   else status = repRow.status;
+  // Approval is applied to every booking in the group at once, so one
+  // approved member means the whole event is approved.
+  if (!allCompleted && rows.some((r) => r.status === "APPROVED")) status = "APPROVED";
 
   return {
     ...repRow,

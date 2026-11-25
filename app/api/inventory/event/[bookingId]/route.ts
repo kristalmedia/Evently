@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { lockedResponse } from "@/lib/event-lock";
 import {
   canEditInventoryDept,
   canViewAnyInventoryDept,
@@ -77,6 +78,8 @@ export async function PUT(
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
 
   const { bookingId } = await params;
+  const locked = lockedResponse(bookingId);
+  if (locked) return locked;
   const body = (await req.json().catch(() => ({}))) as {
     ticks?: Record<string, unknown>;
   };

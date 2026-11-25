@@ -3,13 +3,11 @@ import { getSession } from "@/lib/auth";
 import { canEditDept } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
-  MANAGER_DEPT_KEYS,
+  isEventLocked,
   setDeptRoster,
 } from "@/lib/shadow-events";
-import type {
-  DeptRoster,
-  ShadowDeptKey,
-} from "@/lib/shadow-events-types";
+import type { DeptRoster } from "@/lib/shadow-events-types";
+import { getDepartmentByName } from "@/lib/org-store";
 import { logAudit } from "@/lib/store";
 
 /**
@@ -39,11 +37,18 @@ export async function PUT(
     deptKey?: string;
     roster?: Partial<DeptRoster>;
   };
-  const deptKey = body.deptKey as ShadowDeptKey | undefined;
-  if (!deptKey || !(MANAGER_DEPT_KEYS as readonly string[]).includes(deptKey)) {
+  const dept = typeof body.deptKey === "string" ? getDepartmentByName(body.deptKey) : null;
+  if (!dept) {
     return NextResponse.json(
-      { error: `deptKey must be one of ${MANAGER_DEPT_KEYS.join(", ")}` },
+      { error: "deptKey must be a registered department name." },
       { status: 400 },
+    );
+  }
+  const deptKey = dept.name;
+  if (isEventLocked(bookingId)) {
+    return NextResponse.json(
+      { error: "This event is approved and locked. A Manager must revoke approval first." },
+      { status: 423 },
     );
   }
 

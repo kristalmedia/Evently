@@ -2,33 +2,47 @@ import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/shared/page-header";
 import { requireSession } from "@/lib/auth";
 import {
+  canEditInventoryDept,
   canViewAnyInventoryDept,
-  canViewInventory,
+  visibleInventoryDeptsForUser,
 } from "@/lib/inventory-permissions";
 import { listCatalogItems } from "@/lib/inventory-store";
+import { orderedDepartmentNames } from "@/lib/org-store";
+import { isAdmin } from "@/lib/permissions";
 import { InventoryCatalogView } from "@/components/inventory/catalog-view";
 
 export default async function InventoryPage() {
   const { user } = await requireSession();
-  // View and modify go together per the dept-roster-lead rule. A user
-  // with no accessible depts is bounced back to the dashboard rather
-  // than shown an empty catalog page.
   if (!canViewAnyInventoryDept(user)) redirect("/dashboard");
-  // Strict per-dept filter: a user only sees the inventory sections
-  // their role/assignment directly grants (SALES_ADMIN → SALES,
-  // TECH_ADMIN → TECH_OPS, Manager of IT → IT, INVENTORY_ADMIN with
-  // inventoryDept=X → X). Super Admin sees every section via the bypass
-  // inside canViewInventory. See lib/inventory-permissions.ts for the
-  // full rule set.
-  const items = listCatalogItems().filter((item) => canViewInventory(user, item.dept));
+
+  // One section per registered department the user may see (Admins: their
+  // own department only; Super Admin: all, editable; Manager/Viewer: all,
+  // read-only). Edit rights are computed here, server-side, and the API
+  // enforces the same rule.
+  const visible = visibleInventoryDeptsForUser(user);
+  const sections = visible.map((dept) => ({
+    dept,
+    canEdit: canEditInventoryDept(user, dept),
+  }));
+  const visibleSet = new Set(visible);
+  const items = listCatalogItems().filter((item) => visibleSet.has(item.dept));
+
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Inventory"
         title="Department inventory catalog"
-        description="The master item list per department. You see the sections you lead (as the department's roster lead) or are assigned to (as an Inventory Admin). Per-event checklists (Required / Quantity / Prepared / Warehouse) are ticked inside each event's own page."
+        description={
+          isAdmin(user)
+            ? `The master item list for ${user.department}. Per-event checklists (Required / Quantity / Prepared / Warehouse) are ticked inside each event's own page.`
+            : "The master item list per department. Per-event checklists (Required / Quantity / Prepared / Warehouse) are ticked inside each event's own page."
+        }
       />
-      <InventoryCatalogView items={items} />
+      <InventoryCatalogView
+        items={items}
+        sections={sections}
+        departments={orderedDepartmentNames()}
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   Boxes,
   Download,
   FileDown,
+  ArrowLeftRight,
   Lock,
   Pencil,
   Plus,
@@ -19,52 +20,32 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiPath } from "@/lib/api-path";
-import type { CatalogItem, InventoryDept } from "@/lib/inventory-types";
-import {
-  INVENTORY_DEPT_LABEL,
-  INVENTORY_DEPT_ORDER,
-} from "@/lib/inventory-types";
+import type { CatalogItem } from "@/lib/inventory-types";
 import {
   exportDeptCatalogCsv,
   exportDeptCatalogPdf,
 } from "@/lib/inventory-export";
-import { useSessionStore } from "@/stores/session-store";
-import { hasRole, isSuperAdmin, rosterDeptKeyForDepartment } from "@/lib/permissions";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
-/** Client-side mirror of the roster-lead inventory mapping — must match
- *  ROSTER_DEPT_TO_INVENTORY_DEPT in lib/inventory-permissions.ts. */
-const ROSTER_DEPT_TO_INVENTORY_DEPT: Partial<Record<string, InventoryDept>> = {
-  IT: "IT",
-  SALES: "SALES_AND_EVENT",
-  TECH: "TECH_OPS",
-};
-
-/** Client-side mirror of canEditInventoryDept — see
- *  lib/inventory-permissions.ts for the authoritative server-side rule.
- *  Three dept-grant rules (any one sufficient), plus Super Admin bypass:
- *    1. Roster lead for the matching dept.
- *    2. INVENTORY_ADMIN with User.inventoryDept === dept.
- *    3. Admin role whose home inventory dept matches (SALES_ADMIN →
- *       SALES_AND_EVENT, TECH_ADMIN → TECH_OPS, CCM_ADMIN → CCM_TECH_OPS). */
-function canEditDeptClient(
-  user: ReturnType<typeof useSessionStore.getState>["user"],
-  dept: InventoryDept,
-): boolean {
-  if (!user || user.status === "disabled") return false;
-  if (isSuperAdmin(user)) return true;
-
-  if (hasRole(user, "MANAGER")) {
-    const rosterKey = rosterDeptKeyForDepartment(user.department);
-    if (rosterKey && ROSTER_DEPT_TO_INVENTORY_DEPT[rosterKey] === dept) return true;
-  }
-
-  if (hasRole(user, "INVENTORY_ADMIN") && user.inventoryDept === dept) return true;
-
-  if (hasRole(user, "SALES_ADMIN") && dept === "SALES_AND_EVENT") return true;
-  if (hasRole(user, "TECH_ADMIN") && dept === "TECH_OPS") return true;
-  if (hasRole(user, "CCM_ADMIN") && dept === "CCM_TECH_OPS") return true;
-
-  return false;
+/** One department section on the page. `canEdit` is computed server-side
+ *  (lib/inventory-permissions.ts); the API enforces the same rule. */
+export interface InventorySection {
+  dept: string;
+  canEdit: boolean;
 }
 
 /** Local draft of one row's editable fields. Separate from CatalogItem so
@@ -102,21 +83,25 @@ function draftDiffersFromItem(draft: RowDraft, item: CatalogItem): boolean {
   return false;
 }
 
-export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
+export function InventoryCatalogView({
+  items,
+  sections,
+  departments,
+}: {
+  items: CatalogItem[];
+  sections: InventorySection[];
+  /** Every registered department (Transfer Asset destinations). */
+  departments: string[];
+}) {
   const router = useRouter();
-  const currentUser = useSessionStore((s) => s.user);
   const [busy, setBusy] = useState(false);
-  const [newItemNames, setNewItemNames] = useState<Record<InventoryDept, string>>({
-    SALES_AND_EVENT: "",
-    TECH_OPS: "",
-    CCM_TECH_OPS: "",
-    IT: "",
-    OTHERS: "",
-  });
+  const [newItemNames, setNewItemNames] = useState<Record<string, string>>({});
+  const [transferItem, setTransferItem] = useState<CatalogItem | null>(null);
+  const [transferTo, setTransferTo] = useState<string>("");
 
   const grouped = useMemo(() => {
-    const g = new Map<InventoryDept, CatalogItem[]>();
-    for (const dept of INVENTORY_DEPT_ORDER) g.set(dept, []);
+    const g = new Map<string, CatalogItem[]>();
+    for (const s of sections) g.set(s.dept, []);
     for (const item of items) g.get(item.dept)?.push(item);
     // Deterministic ordering: seed items first (in id order), custom items after
     // (also in id order) — so newly-added custom items land at the bottom of
@@ -128,7 +113,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
       });
     }
     return g;
-  }, [items]);
+  }, [items, sections]);
 
   // Draft state keyed by item.id. Re-seeds from props whenever the server
   // items change (e.g. after router.refresh), but preserves the `editing`
@@ -167,7 +152,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
     [],
   );
 
-  async function addItem(dept: InventoryDept) {
+  async function addItem(dept: string) {
     const name = (newItemNames[dept] ?? "").trim();
     if (name.length < 1) {
       toast.error("Item name can't be empty");
@@ -185,7 +170,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
         throw new Error(err.error ?? "Failed to add item");
       }
       setNewItemNames((prev) => ({ ...prev, [dept]: "" }));
-      toast.success(`Added "${name}" to ${INVENTORY_DEPT_LABEL[dept]}`, {
+      toast.success(`Added "${name}" to ${dept}`, {
         position: "bottom-center",
       });
       router.refresh();
@@ -197,7 +182,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
   }
 
   async function deleteItem(item: CatalogItem) {
-    if (!confirm(`Remove "${item.name}" from the ${INVENTORY_DEPT_LABEL[item.dept]} catalog?`)) {
+    if (!confirm(`Remove "${item.name}" from the ${item.dept} catalog?`)) {
       return;
     }
     setBusy(true);
@@ -218,11 +203,37 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
     }
   }
 
+  async function commitTransfer() {
+    if (!transferItem || !transferTo) return;
+    setBusy(true);
+    try {
+      const res = await fetch(apiPath(`/api/inventory/catalog/${transferItem.id}/transfer`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ toDept: transferTo }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Transfer failed");
+      }
+      toast.success(`Transferred "${transferItem.name}" to ${transferTo}`, {
+        position: "bottom-center",
+      });
+      setTransferItem(null);
+      setTransferTo("");
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** Dept-level Save Changes: diff each row's draft against the server
    *  item, PATCH only the ones that drift. Rows pass validation first
    *  (no blank names); if any row fails, nothing is sent. Successful
    *  rows exit edit mode. */
-  async function saveDeptChanges(dept: InventoryDept, list: CatalogItem[]) {
+  async function saveDeptChanges(dept: string, list: CatalogItem[]) {
     const dirty = list
       .map((item) => ({ item, draft: drafts[item.id] }))
       .filter(
@@ -270,7 +281,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
         return next;
       });
       toast.success(
-        `Saved ${results.length} change${results.length === 1 ? "" : "s"} in ${INVENTORY_DEPT_LABEL[dept]}`,
+        `Saved ${results.length} change${results.length === 1 ? "" : "s"} in ${dept}`,
         { position: "bottom-center" },
       );
       router.refresh();
@@ -283,10 +294,9 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
 
   return (
     <div className="space-y-4">
-      {INVENTORY_DEPT_ORDER.map((dept) => {
+      {sections.map(({ dept, canEdit }) => {
         const list = grouped.get(dept) ?? [];
-        const canEdit = canEditDeptClient(currentUser, dept);
-        const canExport = hasRole(currentUser, "INVENTORY_ADMIN");
+        const canExport = true;
         const dirtyCount = list.filter((item) => {
           const d = drafts[item.id];
           return d && draftDiffersFromItem(d, item);
@@ -297,7 +307,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                 <Boxes className="h-4 w-4 text-accent" />
-                <span>{INVENTORY_DEPT_LABEL[dept]}</span>
+                <span>{dept}</span>
                 <span className="ml-auto flex items-center gap-2">
                   <span className="text-xs font-normal text-muted-foreground font-mono">
                     {list.length} item{list.length === 1 ? "" : "s"}
@@ -316,7 +326,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
                         className="gap-1.5 h-7 px-2 text-xs"
                         onClick={() => exportDeptCatalogCsv(dept, list)}
                         disabled={list.length === 0}
-                        aria-label={`Save ${INVENTORY_DEPT_LABEL[dept]} inventory as CSV`}
+                        aria-label={`Save ${dept} inventory as CSV`}
                       >
                         <FileDown className="h-3 w-3" />
                         Save CSV
@@ -333,7 +343,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
                           }
                         }}
                         disabled={list.length === 0}
-                        aria-label={`Save ${INVENTORY_DEPT_LABEL[dept]} inventory as PDF`}
+                        aria-label={`Save ${dept} inventory as PDF`}
                       >
                         <Download className="h-3 w-3" />
                         Save PDF
@@ -359,6 +369,10 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
                       busy={busy}
                       onDraftChange={(patch) => updateDraft(item.id, patch)}
                       onDelete={() => deleteItem(item)}
+                      onTransfer={() => {
+                        setTransferItem(item);
+                        setTransferTo("");
+                      }}
                     />
                   ))}
                 </ul>
@@ -368,7 +382,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
                   <div className="flex gap-2 pt-1">
                     <Input
                       placeholder="Add more inventory asset…"
-                      value={newItemNames[dept]}
+                      value={newItemNames[dept] ?? ""}
                       onChange={(e) =>
                         setNewItemNames((prev) => ({ ...prev, [dept]: e.target.value }))
                       }
@@ -385,7 +399,7 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
                       variant="outline"
                       size="sm"
                       onClick={() => addItem(dept)}
-                      disabled={busy || !newItemNames[dept].trim()}
+                      disabled={busy || !(newItemNames[dept] ?? "").trim()}
                       className="gap-1.5"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -417,6 +431,67 @@ export function InventoryCatalogView({ items }: { items: CatalogItem[] }) {
           </Card>
         );
       })}
+      <Dialog
+        open={!!transferItem}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            setTransferItem(null);
+            setTransferTo("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Transfer Asset</DialogTitle>
+            <DialogDescription>
+              Move ownership of{" "}
+              <span className="font-medium text-foreground">{transferItem?.name}</span>{" "}
+              from <span className="font-medium text-foreground">{transferItem?.dept}</span>{" "}
+              to another department.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <label className="text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground">
+              Department
+            </label>
+            <Select value={transferTo} onValueChange={setTransferTo}>
+              <SelectTrigger aria-label="Destination department">
+                <SelectValue placeholder="Select a department" />
+              </SelectTrigger>
+              <SelectContent>
+                {departments
+                  .filter((d) => d !== transferItem?.dept)
+                  .map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {d}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setTransferItem(null);
+                setTransferTo("");
+              }}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="accent"
+              onClick={commitTransfer}
+              disabled={busy || !transferTo}
+              className="gap-1.5"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              {busy ? "Transferring…" : "Commit Transfer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -437,6 +512,7 @@ function CatalogRow({
   busy,
   onDraftChange,
   onDelete,
+  onTransfer,
 }: {
   item: CatalogItem;
   draft: RowDraft;
@@ -444,6 +520,7 @@ function CatalogRow({
   busy: boolean;
   onDraftChange: (patch: Partial<RowDraft>) => void;
   onDelete: () => void;
+  onTransfer: () => void;
 }) {
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
@@ -524,6 +601,16 @@ function CatalogRow({
             ) : (
               <Pencil className="h-3.5 w-3.5" />
             )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onTransfer}
+            disabled={busy}
+            aria-label={`Transfer ${item.name} to another department`}
+            title="Transfer asset to another department"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
           </Button>
           <Button
             variant="ghost"

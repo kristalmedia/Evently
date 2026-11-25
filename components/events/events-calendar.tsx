@@ -19,7 +19,7 @@ import {
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { CATEGORY_COLOR, CATEGORY_COLOR_UNSET, DEFAULT_CATEGORIES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { fullCalendarEnd } from "@/lib/kotg-projection";
+import { fullCalendarEnd } from "@/lib/kotg-client";
 import type { EventStatus } from "@/lib/types";
 
 interface CalendarItem {

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { KristalWordmark } from "./kristal-mark";
 import { SidebarNav, useSidebarData } from "./sidebar";
 import { useSessionStore } from "@/stores/session-store";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { roleDisplay } from "@/lib/permissions";
 import { apiPath } from "@/lib/api-path";
 
 /** Drop /profile and /notifications from the drawer nav — they're already surfaced as top shortcuts. */
@@ -143,7 +143,7 @@ export function MobileNav() {
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium truncate">{user.fullName}</div>
               <div className="text-[0.7rem] text-muted-foreground truncate">
-                {ROLE_LABEL[user.role]}
+                {roleDisplay(user.role)}
               </div>
             </div>
           </Link>

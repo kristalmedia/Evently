@@ -52,6 +52,7 @@ export default async function CalendarPage() {
         b.booking.Status,
         getShadowEvent(b.booking.BookingID)?.eventlyStatus,
         b.booking.EndDate,
+        getShadowEvent(b.booking.BookingID)?.approval?.approved === true,
       ),
       category: inferKotgCategory(b),
       venue: b.booking.LocationDetails || undefined,

@@ -10,105 +10,21 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiPath } from "@/lib/api-path";
-import type {
-  CatalogItem,
-  EventInventoryTick,
-  InventoryDept,
-} from "@/lib/inventory-types";
-import {
-  EMPTY_TICK,
-  INVENTORY_DEPT_LABEL,
-  INVENTORY_DEPT_ORDER,
-} from "@/lib/inventory-types";
+import type { CatalogItem, EventInventoryTick } from "@/lib/inventory-types";
+import { EMPTY_TICK } from "@/lib/inventory-types";
 import {
   exportInventoryCsv,
   exportInventoryPdf,
 } from "@/lib/inventory-export";
-import { useSessionStore } from "@/stores/session-store";
-import { hasRole, isSuperAdmin, rosterDeptKeyForDepartment } from "@/lib/permissions";
-
-/** Must match ROSTER_DEPT_TO_INVENTORY_DEPT in
- *  lib/inventory-permissions.ts — the mapping from the roster-side
- *  ShadowDeptKey the user leads to the InventoryDept they get access to
- *  under the roster-lead rule. SALES roster-lead → SALES_AND_EVENT
- *  inventory section (Sales and Events were merged Nov 2026). */
-const ROSTER_DEPT_TO_INVENTORY_DEPT: Partial<Record<string, InventoryDept>> = {
-  IT: "IT",
-  SALES: "SALES_AND_EVENT",
-  TECH: "TECH_OPS",
-};
-
-/** Client-side mirror of canEditInventoryDept — see
- *  components/inventory/catalog-view.tsx for the identical function.
- *  Server enforces this rule independently in /api/inventory/*.
- *
- *  Three dept-grant rules (any one is sufficient), plus Super Admin
- *  bypass. Must stay in sync with the server-side rule in
- *  lib/inventory-permissions.ts. */
-function canEditDeptClient(
-  user: ReturnType<typeof useSessionStore.getState>["user"],
-  dept: InventoryDept,
-): boolean {
-  if (!user || user.status === "disabled") return false;
-  if (isSuperAdmin(user)) return true;
-
-  // Rule 1 — roster lead for the matching dept.
-  if (hasRole(user, "MANAGER")) {
-    const rosterKey = rosterDeptKeyForDepartment(user.department);
-    if (rosterKey && ROSTER_DEPT_TO_INVENTORY_DEPT[rosterKey] === dept) return true;
-  }
-
-  // Rule 2 — explicit INVENTORY_ADMIN assignment.
-  if (hasRole(user, "INVENTORY_ADMIN") && user.inventoryDept === dept) return true;
-
-  // Rule 3 — admin role home dept.
-  if (hasRole(user, "SALES_ADMIN") && dept === "SALES_AND_EVENT") return true;
-  if (hasRole(user, "TECH_ADMIN") && dept === "TECH_OPS") return true;
-  if (hasRole(user, "CCM_ADMIN") && dept === "CCM_TECH_OPS") return true;
-
-  return false;
-}
-
-/** Client-side mirror of primaryInventoryDeptForUser in
- *  lib/inventory-permissions.ts. Returns the InventoryDept that should
- *  be the user's default focus on the event checklist — their roster-
- *  lead dept, then their admin-role implied dept, falling back to null
- *  (meaning "show all departments the user can access by default"). */
-function primaryDeptForUserClient(
-  user: ReturnType<typeof useSessionStore.getState>["user"],
-): InventoryDept | null {
-  if (!user || user.status === "disabled") return null;
-  if (hasRole(user, "INVENTORY_ADMIN") && user.inventoryDept) {
-    return user.inventoryDept;
-  }
-  if (hasRole(user, "MANAGER")) {
-    const rosterKey = rosterDeptKeyForDepartment(user.department);
-    if (rosterKey && ROSTER_DEPT_TO_INVENTORY_DEPT[rosterKey]) {
-      return ROSTER_DEPT_TO_INVENTORY_DEPT[rosterKey] ?? null;
-    }
-  }
-  if (hasRole(user, "SALES_ADMIN")) return "SALES_AND_EVENT";
-  if (hasRole(user, "TECH_ADMIN")) return "TECH_OPS";
-  if (hasRole(user, "CCM_ADMIN")) return "CCM_TECH_OPS";
-  return null;
-}
-
-/** The set of InventoryDepts this user can view on the client — derived
- *  from the server-filtered `items` prop so we don't duplicate the
- *  authorization logic. Used to constrain the dept-filter dropdown so a
- *  SALES_ADMIN (who only sees SALES items) doesn't see a TECH_OPS option
- *  that renders nothing. If items spans every dept the user is a
- *  Super Admin, so the dropdown shows every option as before. */
-function accessibleDeptsFromItems(
-  items: readonly CatalogItem[],
-): readonly InventoryDept[] {
-  const present = new Set<InventoryDept>();
-  for (const item of items) present.add(item.dept);
-  return INVENTORY_DEPT_ORDER.filter((dept) => present.has(dept));
+/** One department section of the checklist; `canEdit` computed server-side
+ *  (department rules + the Manager approval lock). */
+export interface EventInventorySection {
+  dept: string;
+  canEdit: boolean;
 }
 
 /** Filter options: "ALL" (show every dept) or a specific InventoryDept. */
-type DeptFilter = "ALL" | InventoryDept;
+type DeptFilter = "ALL" | string;
 
 export function EventInventoryView({
   bookingId,
@@ -121,6 +37,8 @@ export function EventInventoryView({
   initialInventoryDates,
   items,
   initialTicks,
+  sections,
+  locked = false,
 }: {
   bookingId: string;
   displayTitle: string;
@@ -141,9 +59,17 @@ export function EventInventoryView({
   initialInventoryDates?: { start?: string; end?: string };
   items: CatalogItem[];
   initialTicks: Record<string, EventInventoryTick>;
+  /** Departments this viewer may see, in display order. */
+  sections: EventInventorySection[];
+  /** Event is Manager-approved: everything read-only. */
+  locked?: boolean;
 }) {
   const router = useRouter();
-  const currentUser = useSessionStore((s) => s.user);
+  const editableDepts = useMemo(
+    () => new Set(sections.filter((s) => s.canEdit).map((s) => s.dept)),
+    [sections],
+  );
+  const canEditDept = (dept: string) => editableDepts.has(dept);
   const [ticks, setTicks] = useState<Record<string, EventInventoryTick>>(initialTicks);
   const [busy, setBusy] = useState(false);
 
@@ -170,18 +96,13 @@ export function EventInventoryView({
   // Admin lands on TECH_OPS, a Sales Admin on SALES, etc. Users with no
   // primary dept (Super Admin, generic Inventory Admin, a FINANCIAL_ADMIN
   // viewer) default to "ALL". Local state only; no URL/query persistence.
-  const [deptFilter, setDeptFilter] = useState<DeptFilter>(
-    () => primaryDeptForUserClient(currentUser) ?? "ALL",
-  );
+  const [deptFilter, setDeptFilter] = useState<DeptFilter>("ALL");
 
   // The depts this user can access on the current event — derived from
   // the server-filtered `items` prop. Drives both the dept-filter
   // dropdown options and the "ALL" expansion below, so a scoped user
   // doesn't see a dept option that renders nothing.
-  const accessibleDepts = useMemo(
-    () => accessibleDeptsFromItems(items),
-    [items],
-  );
+  const accessibleDepts = useMemo(() => sections.map((s) => s.dept), [sections]);
 
   // Which depts actually appear on the page given the active filter.
   // "ALL" expands to the user's accessible set (not the whole
@@ -189,14 +110,14 @@ export function EventInventoryView({
   // otherwise just the selected dept. Items outside the filter are
   // hidden but their existing ticks are preserved in local state —
   // switching filters restores them without a server round-trip.
-  const visibleDepts = useMemo<readonly InventoryDept[]>(
+  const visibleDepts = useMemo<readonly string[]>(
     () => (deptFilter === "ALL" ? accessibleDepts : [deptFilter]),
     [deptFilter, accessibleDepts],
   );
 
   const grouped = useMemo(() => {
-    const g = new Map<InventoryDept, CatalogItem[]>();
-    for (const dept of INVENTORY_DEPT_ORDER) g.set(dept, []);
+    const g = new Map<string, CatalogItem[]>();
+    for (const s of sections) g.set(s.dept, []);
     for (const item of items) g.get(item.dept)?.push(item);
     for (const [, list] of g) {
       list.sort((a, b) => {
@@ -205,7 +126,7 @@ export function EventInventoryView({
       });
     }
     return g;
-  }, [items]);
+  }, [items, sections]);
 
   function tickFor(itemId: string): EventInventoryTick {
     return ticks[itemId] ?? EMPTY_TICK;
@@ -225,7 +146,7 @@ export function EventInventoryView({
       // reject the rest anyway, and this keeps the audit trail clean.
       const payload: Record<string, EventInventoryTick> = {};
       for (const item of items) {
-        if (!canEditDeptClient(currentUser, item.dept)) continue;
+        if (!canEditDept(item.dept)) continue;
         payload[item.id] = tickFor(item.id);
       }
       const res = await fetch(apiPath(`/api/inventory/event/${bookingId}`), {
@@ -316,10 +237,7 @@ export function EventInventoryView({
     }
   }
 
-  const canEditAny = useMemo(
-    () => items.some((i) => canEditDeptClient(currentUser, i.dept)),
-    [items, currentUser],
-  );
+  const canEditAny = !locked && editableDepts.size > 0;
 
   return (
     <Card>
@@ -352,7 +270,7 @@ export function EventInventoryView({
               <option value="ALL">All departments</option>
               {accessibleDepts.map((dept) => (
                 <option key={dept} value={dept}>
-                  {INVENTORY_DEPT_LABEL[dept]}
+                  {dept}
                 </option>
               ))}
             </select>
@@ -447,24 +365,39 @@ export function EventInventoryView({
             empty depts as before. */}
         {deptFilter !== "ALL" && (grouped.get(deptFilter) ?? []).length === 0 && (
           <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            No items in the {INVENTORY_DEPT_LABEL[deptFilter]} section yet.
+            No items in the {deptFilter} section yet.
           </div>
         )}
         {visibleDepts.map((dept) => {
           const list = grouped.get(dept) ?? [];
-          if (list.length === 0) return null;
-          const canEdit = canEditDeptClient(currentUser, dept);
+          const canEdit = !locked && canEditDept(dept);
+          const header = (
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <span>{dept}</span>
+              {!canEdit && (
+                <span className="inline-flex items-center gap-1 text-[0.65rem] font-mono font-normal uppercase tracking-widest text-muted-foreground">
+                  <Lock className="h-3 w-3" />
+                  read-only
+                </span>
+              )}
+            </div>
+          );
+          // Every registered department gets a section, even with no assets
+          // yet (assets are added / transferred on the Inventory page).
+          if (list.length === 0) {
+            if (deptFilter !== "ALL") return null;
+            return (
+              <div key={dept} className="space-y-2">
+                {header}
+                <div className="rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">
+                  No inventory assets registered for {dept}.
+                </div>
+              </div>
+            );
+          }
           return (
             <div key={dept} className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-muted-foreground">
-                <span>{INVENTORY_DEPT_LABEL[dept]}</span>
-                {!canEdit && (
-                  <span className="inline-flex items-center gap-1">
-                    <Lock className="h-3 w-3" />
-                    read-only
-                  </span>
-                )}
-              </div>
+              {header}
               <div className="rounded-md border overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/40 text-xs">

@@ -58,9 +58,12 @@ interface PendingDelete {
 export function OrganizationTabs({
   initialDepartments,
   initialRoles,
+  canManage,
 }: {
   initialDepartments: DepartmentRecord[];
   initialRoles: RoleRecord[];
+  /** Super Admin only. Everyone else gets a read-only list with no buttons. */
+  canManage: boolean;
 }) {
   const [departments, setDepartments] = useState<DepartmentRecord[]>(initialDepartments);
   const [roles, setRoles] = useState<RoleRecord[]>(initialRoles);
@@ -88,7 +91,9 @@ export function OrganizationTabs({
       }
       toast.success(
         data.usersAffected > 0
-          ? `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} still carried this as an assignment. Update them on the Users page.`
+          ? pendingDelete.kind === "department"
+            ? `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} moved to Unassigned.`
+            : `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} still hold this role (treated as Viewer). Update them on the Users page.`
           : `Deleted "${pendingDelete.name}".`,
         { duration: data.usersAffected > 0 ? 7_000 : 3_000 },
       );
@@ -118,6 +123,7 @@ export function OrganizationTabs({
           <DepartmentsTab
             departments={departments}
             setDepartments={setDepartments}
+            canManage={canManage}
             onDelete={(dept) =>
               setPendingDelete({ kind: "department", id: dept.id, name: dept.name })
             }
@@ -128,6 +134,7 @@ export function OrganizationTabs({
           <RolesTab
             roles={roles}
             setRoles={setRoles}
+            canManage={canManage}
             onDelete={(role) =>
               setPendingDelete({ kind: "role", id: role.id, name: role.name })
             }
@@ -147,7 +154,7 @@ export function OrganizationTabs({
             <DialogDescription>
               {pendingDelete?.kind === "role"
                 ? "The role will disappear from the Users dropdown. Users currently holding this role keep the assignment until you change it manually — the role string just stops resolving to a label."
-                : "The department will disappear from the Users dropdown. Users currently assigned to this department keep the string until you move them to another one manually."}
+                : "The department, its roster card and its Inventory section disappear. Its users and inventory assets move to Unassigned."}
               <br />
               <br />
               This action cannot be undone.
@@ -183,10 +190,12 @@ function DepartmentsTab({
   departments,
   setDepartments,
   onDelete,
+  canManage,
 }: {
   departments: DepartmentRecord[];
   setDepartments: React.Dispatch<React.SetStateAction<DepartmentRecord[]>>;
   onDelete: (d: DepartmentRecord) => void;
+  canManage: boolean;
 }) {
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -265,29 +274,30 @@ function DepartmentsTab({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Add row */}
-        <div className="flex gap-2">
-          <Input
-            placeholder="New department name…"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") addNew();
-            }}
-            maxLength={60}
-          />
-          <Button onClick={addNew} disabled={busy} className="gap-1.5">
-            <Plus className="h-4 w-4" />
-            Add
-          </Button>
-        </div>
+        {canManage && (
+          <div className="flex gap-2">
+            <Input
+              placeholder="New department name…"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addNew();
+              }}
+              maxLength={60}
+            />
+            <Button onClick={addNew} disabled={busy} className="gap-1.5">
+              <Plus className="h-4 w-4" />
+              Add
+            </Button>
+          </div>
+        )}
 
         <div className="rounded-lg border overflow-hidden">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
-                <TableHead className="w-[160px] text-right">Actions</TableHead>
+                {canManage && <TableHead className="w-[160px] text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -318,7 +328,7 @@ function DepartmentsTab({
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  {canManage && (<TableCell className="text-right">
                     {editingId === d.id ? (
                       <div className="inline-flex items-center gap-1">
                         <Button
@@ -366,7 +376,7 @@ function DepartmentsTab({
                         </Button>
                       </div>
                     )}
-                  </TableCell>
+                  </TableCell>)}
                 </TableRow>
               ))}
             </TableBody>
@@ -383,10 +393,12 @@ function RolesTab({
   roles,
   setRoles,
   onDelete,
+  canManage,
 }: {
   roles: RoleRecord[];
   setRoles: React.Dispatch<React.SetStateAction<RoleRecord[]>>;
   onDelete: (r: RoleRecord) => void;
+  canManage: boolean;
 }) {
   const [newRoleName, setNewRoleName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -465,24 +477,26 @@ function RolesTab({
         {/* Add row — single Role Name field. The server derives the
             stable UPPER_SNAKE_CASE id behind the scenes and persists
             both; see slugifyRoleName in lib/org-store.ts. */}
-        <div className="flex gap-2">
-          <Input
-            placeholder="New role name (e.g. Primary Admin)"
-            value={newRoleName}
-            onChange={(e) => setNewRoleName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") addNew();
-            }}
-            maxLength={60}
-          />
-          <Button onClick={addNew} disabled={busy} className="gap-1.5">
-            <Plus className="h-4 w-4" />
-            Add role
-          </Button>
-        </div>
-        <div className="text-xs text-muted-foreground -mt-2">
-          New roles start without any permissions — you&apos;ll wire
-          rules in a later step.
+        {canManage && (
+          <div className="flex gap-2">
+            <Input
+              placeholder="New role name (e.g. Primary Admin)"
+              value={newRoleName}
+              onChange={(e) => setNewRoleName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addNew();
+              }}
+              maxLength={60}
+            />
+            <Button onClick={addNew} disabled={busy} className="gap-1.5">
+              <Plus className="h-4 w-4" />
+              Add role
+            </Button>
+          </div>
+        )}
+        <div className="text-xs text-muted-foreground">
+          Access rules exist for Super Admin, Admin, Manager and Viewer.
+          Any other role behaves as Viewer until rules are added for it.
         </div>
 
         <div className="rounded-lg border overflow-hidden">
@@ -490,7 +504,7 @@ function RolesTab({
             <TableHeader>
               <TableRow>
                 <TableHead>Role Name</TableHead>
-                <TableHead className="w-[160px] text-right">Actions</TableHead>
+                {canManage && <TableHead className="w-[160px] text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -524,7 +538,7 @@ function RolesTab({
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="text-right">
+                    {canManage && (<TableCell className="text-right">
                       {isEditing ? (
                         <div className="inline-flex items-center gap-1">
                           <Button
@@ -571,7 +585,7 @@ function RolesTab({
                           </Button>
                         </div>
                       )}
-                    </TableCell>
+                    </TableCell>)}
                   </TableRow>
                 );
               })}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { lockedResponse } from "@/lib/event-lock";
 import { canEditAnyInventoryDept } from "@/lib/inventory-permissions";
 import { setInventoryDates } from "@/lib/shadow-events";
 import { logAudit } from "@/lib/store";
@@ -40,6 +41,9 @@ export async function PUT(
   }
 
   const { bookingId } = await params;
+  const locked = lockedResponse(bookingId);
+  if (locked) return locked;
+
   const body = (await req.json().catch(() => ({}))) as {
     start?: unknown;
     end?: unknown;

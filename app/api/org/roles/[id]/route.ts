@@ -66,7 +66,7 @@ export async function DELETE(
   if (existing.builtin) {
     return NextResponse.json(
       {
-        error: `"${existing.label}" is built-in and can't be deleted — losing it would strip god-mode from every Super Admin.`,
+        error: `"${existing.label}" is built-in and can't be deleted — Evently's access rules are written against it.`,
       },
       { status: 400 },
     );

@@ -45,15 +45,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ROLE_LABEL, isSuperAdmin } from "@/lib/permissions";
+import { ROLE_LABEL } from "@/lib/permissions";
 import { formatDate, initials } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
 import type { Department, Role, User } from "@/lib/types";
-import type { InventoryDept } from "@/lib/inventory-types";
-import {
-  INVENTORY_DEPT_LABEL,
-  INVENTORY_DEPT_ORDER,
-} from "@/lib/inventory-types";
 import type { DepartmentRecord, RoleRecord } from "@/lib/org-store";
 import { apiPath } from "@/lib/api-path";
 
@@ -61,8 +56,11 @@ export function UserManagementTable({
   initialUsers,
   departments,
   roles,
+  canManage,
 }: {
   initialUsers: User[];
+  /** Super Admin only. Everyone else sees a read-only table with no buttons. */
+  canManage: boolean;
   /** Pulled live from the org store on the server via /organization's
    *  CRUD. If empty (shouldn't happen in practice), the seed enum values
    *  still exist on the server side for backwards compat. */
@@ -125,9 +123,6 @@ export function UserManagementTable({
    *  read-only on this page. The dropdown reads from the dynamic
    *  departments list (see /organization). */
   const [editDepartment, setEditDepartment] = useState<Department>("Unassigned");
-  /** Which inventory department this user (if INVENTORY_ADMIN) can edit.
-   *  Same "" = none sentinel; Super Admin only. */
-  const [editInventoryDept, setEditInventoryDept] = useState<InventoryDept | "">("");
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
@@ -217,13 +212,11 @@ export function UserManagementTable({
     setEditName(u.fullName);
     setEditRole(u.role);
     setEditDepartment(u.department);
-    setEditInventoryDept(u.inventoryDept ?? "");
   }
 
   function cancelEdit() {
     setEditing(null);
     setEditName("");
-    setEditInventoryDept("");
   }
 
   async function doDelete() {
@@ -262,12 +255,6 @@ export function UserManagementTable({
         fullName: trimmed,
         role: editRole,
         department: editDepartment,
-        // One role per user (Nov 2026). Any secondary / third role still
-        // held on a legacy record is explicitly cleared on save so the
-        // permission system stops unioning stale values.
-        secondaryRole: null,
-        thirdRole: null,
-        inventoryDept: editInventoryDept === "" ? null : editInventoryDept,
       }),
     });
     if (!res.ok) {
@@ -313,10 +300,12 @@ export function UserManagementTable({
               {verifiedCount} verified · {invitedCount} invited
             </span>
           </div>
-          <Button variant="accent" className="gap-2" onClick={() => setAddOpen(true)}>
+          {canManage && (
+            <Button variant="accent" className="gap-2" onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" />
             Add new user
           </Button>
+          )}
         </div>
       </div>
 
@@ -331,7 +320,7 @@ export function UserManagementTable({
                 <TableHead>Role</TableHead>
                 <TableHead className="hidden lg:table-cell">Email</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead />
+                {canManage && <TableHead />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -411,53 +400,12 @@ export function UserManagementTable({
                               ))}
                             </SelectContent>
                           </Select>
-                          {/* Inventory department scope — only meaningful when this user
-                              holds INVENTORY_ADMIN, but always editable by a Super Admin
-                              viewer so it can be pre-set or cleared alongside the role. */}
-                          {isSuperAdmin(currentUser) && (
-                            <Select
-                              value={editInventoryDept === "" ? "__NONE__" : editInventoryDept}
-                              onValueChange={(v) =>
-                                setEditInventoryDept(v === "__NONE__" ? "" : (v as InventoryDept))
-                              }
-                            >
-                              <SelectTrigger className="w-[180px]" aria-label="Inventory department (for Inventory Admin)">
-                                <SelectValue placeholder="+ Inventory dept" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="__NONE__">— None —</SelectItem>
-                                {INVENTORY_DEPT_ORDER.map((d) => (
-                                  <SelectItem key={d} value={d}>
-                                    {INVENTORY_DEPT_LABEL[d]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          )}
                         </div>
                       ) : (
                         <div className="flex flex-col items-start gap-1">
                           <Badge variant={u.role === "SUPER_ADMIN" ? "amber" : "signal"}>
                             {labelForRole(u.role)}
                           </Badge>
-                          {u.secondaryRole && (
-                            <Badge variant="outline" className="text-[0.62rem]">
-                              + {labelForRole(u.secondaryRole)}
-                            </Badge>
-                          )}
-                          {/* Third role is Super-Admin-set but visible to anyone who can
-                              see this table at all (viewing isn't the restricted part —
-                              editing is). */}
-                          {u.thirdRole && (
-                            <Badge variant="outline" className="text-[0.62rem]">
-                              + {labelForRole(u.thirdRole)}
-                            </Badge>
-                          )}
-                          {u.inventoryDept && (
-                            <Badge variant="outline" className="text-[0.62rem]">
-                              Inv: {INVENTORY_DEPT_LABEL[u.inventoryDept]}
-                            </Badge>
-                          )}
                         </div>
                       )}
                     </TableCell>
@@ -467,6 +415,7 @@ export function UserManagementTable({
                     <TableCell>
                       <StatusBadge user={u} />
                     </TableCell>
+                    {canManage && (
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         {isEditing ? (
@@ -534,12 +483,13 @@ export function UserManagementTable({
                         )}
                       </div>
                     </TableCell>
+                    )}
                   </TableRow>
                 );
               })}
               {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                  <TableCell colSpan={canManage ? 6 : 5} className="text-center py-12 text-muted-foreground">
                     No users match your search.
                   </TableCell>
                 </TableRow>

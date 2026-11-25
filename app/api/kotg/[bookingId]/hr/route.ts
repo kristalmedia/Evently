@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { lockedResponse } from "@/lib/event-lock";
 import { canEditHr, canEditHrOvertime } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
@@ -40,6 +41,8 @@ export async function PUT(
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
   const { bookingId } = await params;
+  const locked = lockedResponse(bookingId);
+  if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
     mealTicks?: MealTickMap;

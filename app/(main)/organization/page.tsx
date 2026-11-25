@@ -8,8 +8,9 @@ import { OrganizationTabs } from "@/components/organization/organization-tabs";
 
 export default async function OrganizationPage() {
   const { user } = await requireSession();
-  // Same gate as the Users page — IT admin only.
-  if (!can(user, "users.manage")) redirect("/dashboard");
+  // Every rule role can VIEW; only Super Admin (users.manage) can change.
+  if (!can(user, "org.view")) redirect("/dashboard");
+  const canManage = can(user, "users.manage");
 
   const departments = listDepartments();
   const roles = listRoles();
@@ -19,11 +20,16 @@ export default async function OrganizationPage() {
       <PageHeader
         eyebrow="IT Administration"
         title="Organization"
-        description="Departments and roles that Evently assigns users to. Delete, rename, and add to either list; the Users page picker reads from this one."
+        description={
+          canManage
+            ? "Departments and roles that Evently assigns users to. Every department gets its own roster card and Inventory section."
+            : "Departments and roles that Evently assigns users to (read-only)."
+        }
       />
       <OrganizationTabs
         initialDepartments={departments}
         initialRoles={roles}
+        canManage={canManage}
       />
     </div>
   );

@@ -13,7 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { roleDisplay } from "@/lib/permissions";
 import { initials } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
 import { apiPath } from "@/lib/api-path";
@@ -62,10 +62,10 @@ export function UserMenu() {
               {user.email}
             </span>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Badge variant="signal">{ROLE_LABEL[user.role]}</Badge>
+              <Badge variant="signal">{roleDisplay(user.role)}</Badge>
               {user.secondaryRole && (
                 <Badge variant="outline" title="Secondary role — unions permissions with primary">
-                  + {ROLE_LABEL[user.secondaryRole]}
+                  + {roleDisplay(user.secondaryRole)}
                 </Badge>
               )}
               <Badge variant="outline">{user.department}</Badge>

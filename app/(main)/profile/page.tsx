@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { PageHeader } from "@/components/shared/page-header";
 import { requireSession } from "@/lib/auth";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { roleDisplay } from "@/lib/permissions";
 import { formatDateTime, initials } from "@/lib/utils";
 
 export default async function ProfilePage() {
@@ -24,7 +24,7 @@ export default async function ProfilePage() {
             <div className="space-y-2 min-w-0">
               <CardTitle className="text-xl break-words">{user.fullName}</CardTitle>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="signal">{ROLE_LABEL[user.role]}</Badge>
+                <Badge variant="signal">{roleDisplay(user.role)}</Badge>
                 <Badge variant="outline">{user.department}</Badge>
               </div>
             </div>

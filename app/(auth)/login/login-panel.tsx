@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { KristalMark } from "@/components/layout/kristal-mark";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { roleDisplay } from "@/lib/permissions";
 import type { User } from "@/lib/types";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -204,7 +204,7 @@ export function LoginPanel({ users }: { users: User[] }) {
                               <div className="flex flex-col items-start">
                                 <span className="truncate">{u.fullName}</span>
                                 <span className="text-[0.7rem] text-muted-foreground">
-                                  {ROLE_LABEL[u.role]}
+                                  {roleDisplay(u.role)}
                                 </span>
                               </div>
                             </SelectItem>
