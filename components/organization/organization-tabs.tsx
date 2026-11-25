@@ -388,20 +388,15 @@ function RolesTab({
   setRoles: React.Dispatch<React.SetStateAction<RoleRecord[]>>;
   onDelete: (r: RoleRecord) => void;
 }) {
-  const [newName, setNewName] = useState("");
-  const [newLabel, setNewLabel] = useState("");
+  const [newRoleName, setNewRoleName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
   const [editLabel, setEditLabel] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function addNew() {
-    const name = newName.trim();
-    const label = newLabel.trim();
-    if (!/^[A-Z][A-Z0-9_]*$/.test(name) || name.length < 2) {
-      toast.error(
-        "Role name must be UPPER_SNAKE_CASE, 2–40 chars (e.g. SUPERVISOR).",
-      );
+    const label = newRoleName.trim();
+    if (label.length < 2) {
+      toast.error("Role name must be at least 2 characters.");
       return;
     }
     setBusy(true);
@@ -409,7 +404,7 @@ function RolesTab({
       const res = await fetch(apiPath("/api/org/roles"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, label: label || undefined }),
+        body: JSON.stringify({ label }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -417,9 +412,8 @@ function RolesTab({
       }
       const { role } = (await res.json()) as { role: RoleRecord };
       setRoles((list) => [...list, role]);
-      setNewName("");
-      setNewLabel("");
-      toast.success(`Added role "${role.name}" (${role.label}).`);
+      setNewRoleName("");
+      toast.success(`Added role "${role.label}".`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -428,23 +422,21 @@ function RolesTab({
   }
 
   async function saveEdit(id: string, role: RoleRecord) {
+    const label = editLabel.trim();
+    if (label.length < 2) {
+      toast.error("Role name must be at least 2 characters.");
+      return;
+    }
+    if (label === role.label) {
+      setEditingId(null);
+      return;
+    }
     setBusy(true);
     try {
-      const body: Record<string, string> = {};
-      if (!role.builtin && editName.trim() && editName.trim() !== role.name) {
-        body.name = editName.trim();
-      }
-      if (editLabel.trim() && editLabel.trim() !== role.label) {
-        body.label = editLabel.trim();
-      }
-      if (Object.keys(body).length === 0) {
-        setEditingId(null);
-        return;
-      }
       const res = await fetch(apiPath(`/api/org/roles/${id}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ label }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -453,7 +445,7 @@ function RolesTab({
       const { role: updated } = (await res.json()) as { role: RoleRecord };
       setRoles((list) => list.map((r) => (r.id === id ? updated : r)));
       setEditingId(null);
-      toast.success(`Saved "${updated.label}".`);
+      toast.success(`Renamed to "${updated.label}".`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -470,18 +462,17 @@ function RolesTab({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Add row */}
-        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        {/* Add row — single Role Name field. The server derives the
+            stable UPPER_SNAKE_CASE id behind the scenes and persists
+            both; see slugifyRoleName in lib/org-store.ts. */}
+        <div className="flex gap-2">
           <Input
-            placeholder="Stable name (SUPERVISOR)"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value.toUpperCase())}
-            maxLength={40}
-          />
-          <Input
-            placeholder="Label (Supervisor)"
-            value={newLabel}
-            onChange={(e) => setNewLabel(e.target.value)}
+            placeholder="New role name (e.g. Primary Admin)"
+            value={newRoleName}
+            onChange={(e) => setNewRoleName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") addNew();
+            }}
             maxLength={60}
           />
           <Button onClick={addNew} disabled={busy} className="gap-1.5">
@@ -490,17 +481,15 @@ function RolesTab({
           </Button>
         </div>
         <div className="text-xs text-muted-foreground -mt-2">
-          Stable name is what Evently stores on each user; label is the
-          pretty name shown in the dropdown. New roles start without any
-          permissions — you&apos;ll wire rules in a later step.
+          New roles start without any permissions — you&apos;ll wire
+          rules in a later step.
         </div>
 
         <div className="rounded-lg border overflow-hidden">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[45%]">Name / Label</TableHead>
-                <TableHead>Stable name</TableHead>
+                <TableHead>Role Name</TableHead>
                 <TableHead className="w-[160px] text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -518,7 +507,7 @@ function RolesTab({
                             if (e.key === "Enter") saveEdit(r.id, r);
                             if (e.key === "Escape") setEditingId(null);
                           }}
-                          placeholder="Label"
+                          placeholder="Role name"
                           maxLength={60}
                           autoFocus
                           className="h-8"
@@ -533,19 +522,6 @@ function RolesTab({
                             </Badge>
                           )}
                         </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {isEditing && !r.builtin ? (
-                        <Input
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value.toUpperCase())}
-                          placeholder="STABLE_NAME"
-                          maxLength={40}
-                          className="h-8"
-                        />
-                      ) : (
-                        r.name
                       )}
                     </TableCell>
                     <TableCell className="text-right">
@@ -577,10 +553,9 @@ function RolesTab({
                             variant="ghost"
                             onClick={() => {
                               setEditingId(r.id);
-                              setEditName(r.name);
                               setEditLabel(r.label);
                             }}
-                            title="Edit label (and stable name if non-built-in)"
+                            title="Rename"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>

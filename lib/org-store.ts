@@ -195,6 +195,35 @@ export function getRoleByName(name: string): RoleRecord | null {
   return null;
 }
 
+/** Derive a stable UPPER_SNAKE_CASE identifier from a human-typed role
+ *  name. This is what gets persisted on User.role and read by
+ *  lib/permissions.ts's string-keyed matrix, so it must be deterministic
+ *  AND contain only [A-Z0-9_] with no leading digit.
+ *
+ *  Examples (from Zaki's spec):
+ *    "Admin"            → "ADMIN"
+ *    "Primary Admin"    → "PRIMARY_ADMIN"
+ *    "Secondary Admin"  → "SECONDARY_ADMIN"
+ *    "  Primary-Admin " → "PRIMARY_ADMIN"
+ *    "QA/UAT Tester"    → "QA_UAT_TESTER"
+ *
+ *  A leading digit is prefixed with underscore ("3rd Line" → "_3RD_LINE")
+ *  so the result always satisfies the role-name regex. An input that
+ *  slugifies to empty (all punctuation) returns "" — the caller treats
+ *  that as a validation error. */
+export function slugifyRoleName(input: string): string {
+  const base = input
+    .trim()
+    .toUpperCase()
+    // Any run of non-alphanumeric → single underscore.
+    .replace(/[^A-Z0-9]+/g, "_")
+    // Trim leading/trailing underscores so "  Admin  " doesn't become "_ADMIN_".
+    .replace(/^_+|_+$/g, "");
+  if (!base) return "";
+  // Regex requires a leading letter — prefix underscore for pure-digit starts.
+  return /^[0-9]/.test(base) ? `_${base}` : base;
+}
+
 export function addRole(input: { name: string; label?: string }): RoleRecord {
   const name = input.name.trim();
   const label = input.label?.trim() || name;
