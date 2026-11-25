@@ -258,15 +258,18 @@ async function deliverViaSmtp(
 
 // ─── Public API ──────────────────────────────────────────────────────
 
-/** Kill-switch for outbound email. Set EMAIL_NOTIFICATIONS_ENABLED=0
- *  (or "false") in the environment to pause every send without touching
- *  the Graph/SMTP transport config. Removing the var (or setting it to
- *  anything else) resumes delivery immediately on the next request;
- *  no code change needed. Honoured by deliverMail and surfaced by
- *  transportStatus so the diagnostic is unambiguous. */
+/** Kill switch for outbound email, DEFAULT-OFF (inverted Nov 2026 after
+ *  a login triggered a 14-email fan-out to the whole org). Outbound mail
+ *  is disabled unless EMAIL_NOTIFICATIONS_ENABLED is explicitly set to
+ *  a truthy value — "1", "true", "on", or "yes" (case-insensitive).
+ *  Anything else, including missing, empty, "0", "false", or a typo,
+ *  keeps delivery disabled. A proper per-user Notification Settings
+ *  surface will land later; until then, this is the only way to send
+ *  real mail. */
 function emailNotificationsPaused(): boolean {
   const v = (process.env.EMAIL_NOTIFICATIONS_ENABLED ?? "").trim().toLowerCase();
-  return v === "0" || v === "false" || v === "off" || v === "no";
+  const explicitlyEnabled = v === "1" || v === "true" || v === "on" || v === "yes";
+  return !explicitlyEnabled;
 }
 
 /** Diagnostic — which transport (if any) is currently configured, plus
@@ -304,18 +307,19 @@ export function transportStatus(): {
 }
 
 export async function deliverMail(input: MailInput): Promise<MailResult> {
-  // Kill-switch first — short-circuits before we even read transport
+  // Kill switch first — short-circuits before we even read transport
   // config, so a paused deploy doesn't accidentally burn Graph tokens.
   // Reports as simulated so every downstream caller (invite resend's
   // manual-URL fallback, event-notifications' audit log) stays on the
   // same "not sent" code path they already use for an unconfigured
-  // transport, instead of surfacing a hard failure.
+  // transport, instead of surfacing a hard failure. Default-off: email
+  // only sends when EMAIL_NOTIFICATIONS_ENABLED is explicitly truthy.
   if (emailNotificationsPaused()) {
     return {
       ok: false,
       simulated: true,
       error:
-        "Email notifications are paused (EMAIL_NOTIFICATIONS_ENABLED=0). Remove the env var or set it to 1 to resume delivery.",
+        "Email notifications are disabled. Set EMAIL_NOTIFICATIONS_ENABLED=1 in the environment and restart to re-enable delivery.",
     };
   }
 
