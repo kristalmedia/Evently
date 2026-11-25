@@ -3,6 +3,7 @@ import type {
   KotgBookingWithClient,
   SheetClient,
   SheetCustomPackage,
+  SheetEvent,
   SheetServiceBooking,
 } from "./google-sheets-types";
 
@@ -31,6 +32,7 @@ const SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"];
 const RANGE_SERVICE_BOOKINGS = "ServiceBookings!A1:AF10000";
 const RANGE_CLIENTS = "Clients!A1:T10000";
 const RANGE_CUSTOM_PACKAGES = "CustomPackages!A1:R10000";
+const RANGE_EVENTS = "Events!A1:T10000";
 
 /**
  * JWT client anchored to globalThis — same HMR-survival pattern as
@@ -150,17 +152,20 @@ export async function getKotgBookingsWithClients(opts?: {
     return cached.data;
   }
 
-  const [bookingRows, clientRows, packageRows] = await Promise.all([
+  const [bookingRows, clientRows, packageRows, eventRows] = await Promise.all([
     fetchRange(RANGE_SERVICE_BOOKINGS),
     fetchRange(RANGE_CLIENTS),
     fetchRange(RANGE_CUSTOM_PACKAGES),
+    fetchRange(RANGE_EVENTS),
   ]);
 
   const bookings = parseSheetRows<SheetServiceBooking>(bookingRows);
   const clients = parseSheetRows<SheetClient>(clientRows);
   const packages = parseSheetRows<SheetCustomPackage>(packageRows);
+  const events = parseSheetRows<SheetEvent>(eventRows);
   const clientsById = new Map(clients.map((c) => [c.ClientID, c]));
   const packagesById = new Map(packages.map((p) => [p.CustomPackageID, p]));
+  const eventsById = new Map(events.map((e) => [e.EventID, e]));
 
   const kotgBookings = bookings.filter(
     (b) => b.Category.trim().toLowerCase() === KOTG_CATEGORY
@@ -173,6 +178,13 @@ export async function getKotgBookingsWithClients(opts?: {
     // ServiceID instead). Only look up + surface the package when set.
     customPackage: booking.CustomPackageID
       ? packagesById.get(booking.CustomPackageID) ?? null
+      : null,
+    // EventID is empty on most legacy bookings. Only look up + surface
+    // the Events-tab record when EventID is populated. Null on either
+    // "no EventID" or "EventID set but no matching Events row" — the
+    // UI treats both as "no linked event" and renders a placeholder.
+    event: booking.EventID
+      ? eventsById.get(booking.EventID) ?? null
       : null,
   }));
 

@@ -78,7 +78,9 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
           r.title.toLowerCase().includes(query) ||
           r.refNo.toLowerCase().includes(query) ||
           r.venue.toLowerCase().includes(query) ||
-          r.organizer.toLowerCase().includes(query)
+          r.organizer.toLowerCase().includes(query) ||
+          (r.eventId?.toLowerCase().includes(query) ?? false) ||
+          (r.eventName?.toLowerCase().includes(query) ?? false)
       );
     }
     const sorted = [...list].sort((a, b) => {
@@ -108,7 +110,7 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search title, ref, venue, organiser…"
+            placeholder="Search event id, name, ref, venue, organiser…"
             className="pl-9"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -168,12 +170,19 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
           <Table>
           <TableHeader>
             <TableRow>
+              {/* Event ID / Event Name — joined from the Events tab via
+                  booking.EventID. Both render a dash for legacy rows
+                  with no EventID. Placed before Event Type so the
+                  logical event reads first, then its "what kind of
+                  booking" sub-identifier. */}
+              <TableHead>Event ID</TableHead>
+              <TableHead>Event Name</TableHead>
               <TableHead>
                 <button
                   onClick={() => toggleSort("title")}
                   className="inline-flex items-center gap-1 hover:text-foreground"
                 >
-                  Event <ArrowUpDown className="h-3 w-3" />
+                  Event Type <ArrowUpDown className="h-3 w-3" />
                 </button>
               </TableHead>
               <TableHead className="hidden md:table-cell">Venue</TableHead>
@@ -208,13 +217,34 @@ export function EventsTable({ rows }: { rows: EventListRow[] }) {
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">
+                <TableCell colSpan={9} className="text-center py-12 text-muted-foreground">
                   No events match your filters.
                 </TableCell>
               </TableRow>
             ) : (
               filtered.map((row) => (
                 <TableRow key={row.id}>
+                  {/* Event ID — monospace so the KM-EVT-UUID lines up
+                      cleanly across rows; truncates with a tooltip
+                      instead of wrapping (uuids are long). */}
+                  <TableCell className="text-xs font-mono text-muted-foreground max-w-[180px]">
+                    {row.eventId ? (
+                      <span title={row.eventId} className="block truncate">
+                        {row.eventId}
+                      </span>
+                    ) : (
+                      <span className="opacity-60">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-sm max-w-[200px]">
+                    {row.eventName ? (
+                      <span title={row.eventName} className="block truncate">
+                        {row.eventName}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground opacity-60">—</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Link href={`/events/${row.id}`} className="block space-y-1">
                       <div className="flex items-center gap-2">

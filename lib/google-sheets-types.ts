@@ -64,6 +64,22 @@ export interface SheetClient {
   ContactsJSON: string;
 }
 
+/** One row from the Magnet DB "Events" tab — the logical event grouping
+ *  that several ServiceBookings can hang off of via EventID. Added to
+ *  the Sheet Nov 2026. Headers taken live from the tab. */
+export interface SheetEvent {
+  EventID: string;
+  ClientID: string;
+  EventName: string;
+  LocationDetails: string;
+  QuotationNumber: string;
+  ContactPersonName: string;
+  ContactPersonEmail: string;
+  CreatedBy: string;
+  CreatedAt: string;
+  UpdatedAt: string;
+}
+
 export interface SheetCustomPackage {
   CustomPackageID: string;
   PackageName: string;
@@ -79,7 +95,8 @@ export interface SheetCustomPackage {
 }
 
 /** A KOTG service booking joined with its Clients-sheet record and,
- *  when the booking references one, its CustomPackages-sheet record. */
+ *  when the booking references one, its CustomPackages-sheet record
+ *  and its Events-sheet record. */
 export interface KotgBookingWithClient {
   booking: SheetServiceBooking;
   /** Null when the booking's ClientID doesn't match any row in Clients —
@@ -91,4 +108,9 @@ export interface KotgBookingWithClient {
    *  at all — the common case) AND when the ID is set but doesn't match
    *  any row in CustomPackages (data-quality signal, same rule as client). */
   customPackage: SheetCustomPackage | null;
+  /** The matched row from the Events tab, joined on EventID. Null when
+   *  the booking has no EventID (the common case for legacy rows; see
+   *  SheetServiceBooking.EventID) OR when its EventID doesn't resolve
+   *  to any Events row (data-quality signal). */
+  event: SheetEvent | null;
 }

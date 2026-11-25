@@ -254,6 +254,12 @@ export function projectKotgBookingRow(
     status,
     priority: "MEDIUM",
     isLive,
+    // Joined from the Events tab via EventID. Both left undefined for
+    // legacy bookings without an EventID (or an EventID that doesn't
+    // resolve to an Events row); the table renders a placeholder for
+    // those cells rather than dropping the row.
+    eventId: booking.event?.EventID || booking.booking.EventID || undefined,
+    eventName: booking.event?.EventName || undefined,
   };
 }
 

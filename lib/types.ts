@@ -447,6 +447,14 @@ export interface EventListRow {
   status: EventStatus;
   priority: EventPriority;
   isLive?: boolean;
+  /** EventID from the Magnet DB Events tab, joined via booking.EventID.
+   *  Undefined for legacy bookings without an EventID — the UI shows a
+   *  placeholder ("—") for those rows. */
+  eventId?: string;
+  /** EventName from the matched Events-tab row. Undefined when the
+   *  booking has no EventID OR when the EventID doesn't resolve to any
+   *  Events row (data-quality signal). */
+  eventName?: string;
 }
 
 // ─── Reference data ────────────────────────────────────────────────────────
