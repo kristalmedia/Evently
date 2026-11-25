@@ -1,37 +1,138 @@
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import type { MicrosoftEntraIDProfile } from "@better-auth/core/social-providers";
 
 /**
- * Better Auth's own user/session/account records, kept in a plain in-memory
- * object — matches this project's existing "mock scaffold" philosophy (see
- * lib/store.ts) with zero new dependencies. Resets on server restart, same
- * as the rest of the app's data.
+ * Better Auth's own user/session/account records.
  *
- * Evently's own User records (role, department, verificationStatus, etc.) live
- * separately in lib/store.ts and are reconciled by email in lib/auth.ts —
- * Better Auth here is only responsible for the OAuth handshake itself.
+ * Previously: pure in-memory with no persistence. Every `pnpm dev` restart,
+ * every pm2 reload, every HMR route recompile that missed the globalThis
+ * handoff wiped the session table and bounced everyone back to the login
+ * screen. For an app with Microsoft SSO that re-triggers Entra ID's
+ * interactive login (prompt=login below), that was intolerable.
  *
- * The memory adapter requires each model's table to already exist as an
- * array on this object — it doesn't lazily create missing ones, it throws
- * ("Model account not found in the DB") instead. These are Better Auth's
- * default core model names (see @better-auth/core/src/db/get-tables.ts).
+ * Now: the same in-memory object (so memoryAdapter can mutate it directly)
+ * BUT backed by a JSON snapshot on disk. On startup we restore the snapshot
+ * if present; every 2s, if the live object's serialised form has changed
+ * from the last snapshot, we flush it back to disk. That interval is long
+ * enough that a signin→validate→logout flow collapses to one or two writes
+ * instead of dozens, and short enough that an unexpected `pnpm dev` restart
+ * loses at most 2s of session activity (and sessions are long-lived anyway).
  *
- * Anchored to globalThis — same pattern as lib/store.ts's `store` — so that
- * Next.js dev-mode module reloading (each route compiles independently on
- * first visit) doesn't wipe an already-signed-in session just because a page
- * you haven't visited yet triggers a fresh evaluation of this module.
+ * Path is configurable via AUTH_SESSION_DB_PATH; defaults to
+ * .data/better-auth.json at the project root (gitignored). Resetting the
+ * file (or deleting it) is the clean "sign everyone out" gesture.
  */
-const g = globalThis as unknown as { __kristal_better_auth_db?: Record<string, unknown[]> };
-const memoryDB: Record<string, unknown[]> =
+const DB_PATH = process.env.AUTH_SESSION_DB_PATH || ".data/better-auth.json";
+
+/** Default session lifetime in days when SESSION_DURATION_DAYS isn't set.
+ *  Chosen to match how the ops team wanted "keep me signed in for a month"
+ *  to behave out of the box — a user who works once a month still comes
+ *  back to an unexpired cookie. */
+const DEFAULT_SESSION_DAYS = 30;
+
+/** Parse a positive integer from an env var; returns null on blank/invalid
+ *  so the caller can pick its own default. A zero or negative value also
+ *  returns null, since better-auth treats expiresIn=0 as "cookie expires
+ *  immediately" which isn't a sane config to accept silently. */
+function envInt(name: string): number | null {
+  const raw = process.env[name];
+  if (!raw) return null;
+  const n = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** The effective session lifetime in days. Read by createAuth AND exposed
+ *  so the Settings page can display the current value without duplicating
+ *  the parse rule. */
+export const sessionDurationDays = envInt("SESSION_DURATION_DAYS") ?? DEFAULT_SESSION_DAYS;
+
+/** Resolved DB path — also exported for the Settings page's status row. */
+export const sessionDbPath = DB_PATH;
+
+interface BetterAuthDB {
+  user: unknown[];
+  session: unknown[];
+  account: unknown[];
+  verification: unknown[];
+  rateLimit: unknown[];
+}
+
+function emptyDB(): BetterAuthDB {
+  return { user: [], session: [], account: [], verification: [], rateLimit: [] };
+}
+
+function loadSnapshotFromDisk(): BetterAuthDB | null {
+  try {
+    if (!existsSync(DB_PATH)) return null;
+    const raw = readFileSync(DB_PATH, "utf8");
+    if (!raw.trim()) return null;
+    const parsed = JSON.parse(raw) as Partial<BetterAuthDB>;
+    return {
+      user: Array.isArray(parsed.user) ? parsed.user : [],
+      session: Array.isArray(parsed.session) ? parsed.session : [],
+      account: Array.isArray(parsed.account) ? parsed.account : [],
+      verification: Array.isArray(parsed.verification) ? parsed.verification : [],
+      // rateLimit is safe to drop on reload — it's transient by design.
+      rateLimit: [],
+    };
+  } catch {
+    // A corrupted snapshot shouldn't block startup — fall through to an
+    // empty DB and let the next successful flush replace the bad file.
+    return null;
+  }
+}
+
+function writeSnapshot(data: BetterAuthDB): void {
+  try {
+    const dir = dirname(DB_PATH);
+    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(DB_PATH, JSON.stringify(data), "utf8");
+  } catch {
+    // Best-effort — a read-only filesystem (Docker) or permission error
+    // shouldn't crash the auth layer. The sessions just revert to the
+    // old "lost on restart" behaviour until the write path is fixed.
+  }
+}
+
+const g = globalThis as unknown as {
+  __kristal_better_auth_db?: BetterAuthDB;
+  __kristal_better_auth_persist_interval?: NodeJS.Timeout;
+  __kristal_better_auth_last_serialised?: string;
+};
+
+// Load the snapshot once per process. Subsequent HMR reloads of this
+// module hit the globalThis cache and keep the live object identity.
+const memoryDB: BetterAuthDB =
   g.__kristal_better_auth_db ??
-  (g.__kristal_better_auth_db = {
-    user: [],
-    session: [],
-    account: [],
-    verification: [],
-    rateLimit: [],
+  (g.__kristal_better_auth_db = loadSnapshotFromDisk() ?? emptyDB());
+
+// Periodic flush — 2s interval, diff-gated so a quiet period makes zero
+// disk writes. Registered once per process via a globalThis-guarded
+// handle, so Next.js dev-mode HMR doesn't stack a new interval on every
+// module reload.
+if (!g.__kristal_better_auth_persist_interval) {
+  g.__kristal_better_auth_last_serialised = JSON.stringify(memoryDB);
+  g.__kristal_better_auth_persist_interval = setInterval(() => {
+    const current = JSON.stringify(memoryDB);
+    if (current === g.__kristal_better_auth_last_serialised) return;
+    writeSnapshot(memoryDB);
+    g.__kristal_better_auth_last_serialised = current;
+  }, 2_000);
+  // Unref so this interval alone can't hold the event loop open on
+  // shutdown. The process can still exit cleanly; one last flush
+  // happens via the beforeExit hook below.
+  g.__kristal_better_auth_persist_interval.unref?.();
+
+  // Flush on clean process exit — handles `next build` exits, graceful
+  // PM2 reloads, and Ctrl-C on `pnpm dev`. Harmless on kill -9 (nothing
+  // runs), which is why the 2s periodic flush is the primary mechanism.
+  process.once("beforeExit", () => {
+    writeSnapshot(memoryDB);
   });
+}
 
 /**
  * Entra ID doesn't always emit a plain `email` claim for managed/work
@@ -49,10 +150,26 @@ function extractEmail(profile: MicrosoftEntraIDProfile): string | null {
 }
 
 function createAuth() {
+  const expiresInSeconds = sessionDurationDays * 24 * 60 * 60;
+  // memoryAdapter types its argument with an index signature; our
+  // BetterAuthDB type names each table explicitly for the persistence
+  // code's benefit. The cast preserves the known shape while satisfying
+  // the adapter's looser generic — the table set already matches
+  // Better Auth's expected default core models.
   return betterAuth({
-    database: memoryAdapter(memoryDB),
+    database: memoryAdapter(memoryDB as unknown as Record<string, unknown[]>),
     secret: process.env.BETTER_AUTH_SECRET,
     baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+    // Session lifetime — see sessionDurationDays above. updateAge is the
+    // "rolling refresh" window: as long as the user hits the app within
+    // this many seconds, the cookie's expiry is pushed back toward
+    // expiresIn again. 1 day is a reasonable cadence — frequent enough
+    // that an active user's session effectively never expires, infrequent
+    // enough that we aren't writing to the session row on every request.
+    session: {
+      expiresIn: expiresInSeconds,
+      updateAge: 24 * 60 * 60,
+    },
     // `next dev` silently falls back to another port when BETTER_AUTH_URL's
     // port is already taken (e.g. 3000 → 3001), which otherwise makes Better
     // Auth reject the request as a cross-origin CSRF attempt. Trust a small
