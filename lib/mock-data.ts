@@ -23,6 +23,11 @@ export const SEED_USERS: User[] = [
   // (u_it04) so any session cookies / audit log entries referencing the
   // old id stay valid — only the email/name/jobTitle fields change.
   u({ id: "u_it04", fullName: "Wardah Amizah binti Abdullah", email: "wardah.amizah@kristal.media", department: "IT", role: "SUPER_ADMIN" }),
+  // Generic shared Super Admin login — seeded Nov 2026 at Zaki's request.
+  // Separate from the per-person accounts above so day-to-day ops can
+  // sign in as the shared service identity without tying activity back
+  // to a real person (useful for scripted fixes, scheduled tasks, etc.).
+  u({ id: "u_it05", fullName: "System Administrator", email: "admin@kristal.media", department: "IT", role: "SUPER_ADMIN" }),
 
   // ─── General Manager — Event Administrator / Sign-Off Authority ──────────
   u({ id: "u_gm01", fullName: "Jenny Malai Ali", email: "jenny.malaiali@kristal.media", department: "General Manager", jobTitle: "General Manager", role: "MANAGER" }),
