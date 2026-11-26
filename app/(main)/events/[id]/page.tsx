@@ -69,7 +69,6 @@ import { EMPTY_AUTHORITY_APPROVAL, EMPTY_GAMES_SELECTION } from "@/lib/shadow-ev
 import type { KotgBookingWithClient } from "@/lib/google-sheets-types";
 import { DeptRosterEditor } from "@/components/kotg/dept-roster-editor";
 import { HrEditor, type FlatRosterRow } from "@/components/kotg/hr-editor";
-import { ConfirmedRosterEditor } from "@/components/kotg/confirmed-roster-editor";
 import { AuthorityApprovalEditor } from "@/components/kotg/authority-approval-editor";
 import { GamesSelectionEditor } from "@/components/kotg/games-selection-editor";
 import { EventInventoryView } from "@/components/inventory/event-inventory-view";
@@ -595,28 +594,12 @@ export default async function EventDetailPage({
         </Card>
       )}
 
-      {/* Roster surface — two mutually exclusive shapes:
-            • Pre-confirmation (eventlyStatus !== PUBLISHED): per-dept
-              cards, gated by canEditDept, driving the workflow forward.
-            • Confirmed (eventlyStatus === PUBLISHED): one unified
-              "Who's working" table, editable by any Manager / HR /
-              Super Admin for last-minute changes. The per-dept
-              breakdown, the workflow banner and the HR editor all
-              step aside so the confirmed-event view stays clean. */}
-      {shadow.eventlyStatus === "PUBLISHED" ? (
-        (() => {
-          const visible = visibleDeptKeysForShadow(user);
-          return (
-            <ConfirmedRosterEditor
-              bookingId={bookingId}
-              rosterByDept={shadow.rosterByDept}
-              departments={visible}
-              editableDepts={visible.filter((d) => rosterWritable(d) && canEditDept(user, d))}
-            />
-          );
-        })()
-      ) : (
-        (() => {
+      {/* Department rosters — one card per department, always the same
+          form (the old post-confirmation "Who's working" table was
+          removed so departments resolving a rejected roster get their
+          usual editor). Editing is gated by department rules and the
+          approval workflow (rosterWritable). */}
+      {(() => {
           const visibleDepts = visibleDeptKeysForShadow(user, shadow.eventlyStatus);
           if (visibleDepts.length === 0) return null;
           return (
@@ -646,13 +629,11 @@ export default async function EventDetailPage({
               </div>
             </div>
           );
-        })()
-      )}
+        })()}
 
       {/* HR block editor — appears once HR_UNLOCKED and up until HR
-          marks complete (workflow → PUBLISHED, "Confirmed Event").
-          Post-confirmation the roster becomes the primary surface via
-          ConfirmedRosterEditor above; the HR block is put away. */}
+          marks complete (workflow → PUBLISHED), and again whenever an
+          approver sends Budget Summary back to resolve. */}
       {(shadow.eventlyStatus === "HR_UNLOCKED" || budgetResolve) &&
         canViewBudget(user) &&
         canSeeHrBlock(user) && (

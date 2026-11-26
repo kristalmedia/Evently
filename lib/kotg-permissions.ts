@@ -47,12 +47,6 @@ export function visibleDeptKeysForShadow(
   return rosterDepartmentNames().filter((d) => canSeeDepartment(user, d));
 }
 
-/** Confirmed-event unified roster: editable by anyone who can edit events;
- *  rows are still gated per department by canEditDept. */
-export function canEditConfirmedRoster(user: User | null | undefined): boolean {
-  return canEditEvent(user);
-}
-
 /** HR block (meal ticks): HR-department Admins once the workflow reaches
  *  HR_UNLOCKED, until PUBLISHED — or at any stage while an approver has
  *  sent "Budget Summary" back to resolve (`budgetResolve`). Super Admin
