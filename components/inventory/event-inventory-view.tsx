@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, Download, FileDown, Filter, Lock, Save } from "lucide-react";
+import { Boxes, CalendarDays, Download, FileDown, Filter, Lock, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiPath } from "@/lib/api-path";
 import type { CatalogItem, EventInventoryTick } from "@/lib/inventory-types";
 import { EMPTY_TICK } from "@/lib/inventory-types";
-import {
-  exportInventoryCsv,
-  exportInventoryPdf,
-} from "@/lib/inventory-export";
+import { exportInventoryCsv, exportInventoryPdf } from "@/lib/inventory-export";
+import { formatDate } from "@/lib/utils";
+
 /** One department section of the checklist; `canEdit` computed server-side
  *  (department rules + the Manager approval lock). */
 export interface EventInventorySection {
@@ -23,20 +22,34 @@ export interface EventInventorySection {
   canEdit: boolean;
 }
 
-/** Filter options: "ALL" (show every dept) or a specific InventoryDept. */
+type Listing = Record<string, EventInventoryTick>;
 type DeptFilter = "ALL" | string;
 
+/** "Thu, 26 Nov 2026" — UTC so a bare YYYY-MM-DD never shifts a day. */
+function dayLabel(d: string): string {
+  return formatDate(d, { weekday: "short", timeZone: "UTC" });
+}
+
+/**
+ * Inventory checklist on the event page.
+ *
+ * "Apply inventory listing to all dates" (ticked): each department shows ONE
+ * box headed "[Start date] - [End date]" with one listing for the whole event.
+ * Unticked: each department shows one box per event day, each with its own
+ * listing. Both sets of entries are stored, so switching back and forth
+ * never loses anything. The tick box is event-wide.
+ */
 export function EventInventoryView({
   bookingId,
   displayTitle,
   clientName,
   venue,
-  startDate,
-  endDate,
+  dates,
   statusLabel,
-  initialInventoryDates,
   items,
+  initialApplyAllDates,
   initialTicks,
+  initialTicksByDate,
   sections,
   locked = false,
 }: {
@@ -44,21 +57,13 @@ export function EventInventoryView({
   displayTitle: string;
   clientName?: string;
   venue?: string;
-  /** Event start/end from the Sales sheet — passed through verbatim to
-   *  the export so the PDF header + CSV columns carry real dates. These
-   *  are the FALLBACK; initialInventoryDates (if set) overrides them on
-   *  the inventory surface only. */
-  startDate?: string;
-  endDate?: string;
-  /** UI-side event status label (e.g. "Upcoming", "Confirmed") passed
-   *  through to the PDF header. */
+  /** Every event day, YYYY-MM-DD, in order. Empty when the dates are TBC. */
+  dates: string[];
   statusLabel?: string;
-  /** Inventory-specific date range from the shadow record. Both bounds
-   *  optional; empty bounds fall back to the Sheet dates. Edited on
-   *  this component via the Save button next to the two inputs. */
-  initialInventoryDates?: { start?: string; end?: string };
   items: CatalogItem[];
-  initialTicks: Record<string, EventInventoryTick>;
+  initialApplyAllDates: boolean;
+  initialTicks: Listing;
+  initialTicksByDate: Record<string, Listing>;
   /** Departments this viewer may see, in display order. */
   sections: EventInventorySection[];
   /** Event is Manager-approved: everything read-only. */
@@ -66,54 +71,30 @@ export function EventInventoryView({
 }) {
   const router = useRouter();
   const editableDepts = useMemo(
-    () => new Set(sections.filter((s) => s.canEdit).map((s) => s.dept)),
-    [sections],
+    () => new Set(sections.filter((s) => !locked && s.canEdit).map((s) => s.dept)),
+    [sections, locked],
   );
-  const canEditDept = (dept: string) => editableDepts.has(dept);
-  const [ticks, setTicks] = useState<Record<string, EventInventoryTick>>(initialTicks);
+  const canEditAny = editableDepts.size > 0;
+
+  const [applyAll, setApplyAll] = useState(initialApplyAllDates);
+  const [ticks, setTicks] = useState<Listing>(initialTicks);
+  const [ticksByDate, setTicksByDate] = useState<Record<string, Listing>>(initialTicksByDate);
   const [busy, setBusy] = useState(false);
-
-  // Inventory-specific date range. Seeded from shadow if saved, else
-  // from the event's Sheet dates so the picker shows something sensible
-  // on first visit rather than blank fields. Editable by anyone with
-  // canEditAnyInventoryDept (server enforces identically).
-  const [invStart, setInvStart] = useState<string>(
-    () => initialInventoryDates?.start ?? startDate ?? "",
-  );
-  const [invEnd, setInvEnd] = useState<string>(
-    () => initialInventoryDates?.end ?? endDate ?? "",
-  );
-  const [savedInvStart, setSavedInvStart] = useState<string>(
-    () => initialInventoryDates?.start ?? "",
-  );
-  const [savedInvEnd, setSavedInvEnd] = useState<string>(
-    () => initialInventoryDates?.end ?? "",
-  );
-  const [savingDates, setSavingDates] = useState(false);
-  const datesDirty = invStart !== savedInvStart || invEnd !== savedInvEnd;
-
-  // Default the filter to the user's primary inventory dept — a Tech
-  // Admin lands on TECH_OPS, a Sales Admin on SALES, etc. Users with no
-  // primary dept (Super Admin, generic Inventory Admin, a FINANCIAL_ADMIN
-  // viewer) default to "ALL". Local state only; no URL/query persistence.
   const [deptFilter, setDeptFilter] = useState<DeptFilter>("ALL");
 
-  // The depts this user can access on the current event — derived from
-  // the server-filtered `items` prop. Drives both the dept-filter
-  // dropdown options and the "ALL" expansion below, so a scoped user
-  // doesn't see a dept option that renders nothing.
-  const accessibleDepts = useMemo(() => sections.map((s) => s.dept), [sections]);
+  // Without event dates there is nothing to split by — use the single listing.
+  const singleListing = applyAll || dates.length === 0;
 
-  // Which depts actually appear on the page given the active filter.
-  // "ALL" expands to the user's accessible set (not the whole
-  // INVENTORY_DEPT_ORDER — a SALES_ADMIN's "all" is SALES only);
-  // otherwise just the selected dept. Items outside the filter are
-  // hidden but their existing ticks are preserved in local state —
-  // switching filters restores them without a server round-trip.
-  const visibleDepts = useMemo<readonly string[]>(
-    () => (deptFilter === "ALL" ? accessibleDepts : [deptFilter]),
-    [deptFilter, accessibleDepts],
-  );
+  const startDate = dates[0];
+  const endDate = dates[dates.length - 1];
+  const rangeLabel = !startDate
+    ? "Dates TBC"
+    : startDate === endDate
+      ? dayLabel(startDate)
+      : `${dayLabel(startDate)} - ${dayLabel(endDate)}`;
+
+  const accessibleDepts = useMemo(() => sections.map((s) => s.dept), [sections]);
+  const visibleDepts = deptFilter === "ALL" ? accessibleDepts : [deptFilter];
 
   const grouped = useMemo(() => {
     const g = new Map<string, CatalogItem[]>();
@@ -128,31 +109,44 @@ export function EventInventoryView({
     return g;
   }, [items, sections]);
 
-  function tickFor(itemId: string): EventInventoryTick {
-    return ticks[itemId] ?? EMPTY_TICK;
+  /** date === null → the whole-event listing. */
+  function tickFor(date: string | null, itemId: string): EventInventoryTick {
+    const listing = date === null ? ticks : ticksByDate[date] ?? {};
+    return listing[itemId] ?? EMPTY_TICK;
   }
 
-  function updateTick(itemId: string, patch: Partial<EventInventoryTick>): void {
-    setTicks((prev) => {
-      const current = prev[itemId] ?? EMPTY_TICK;
-      return { ...prev, [itemId]: { ...current, ...patch } };
-    });
+  function updateTick(date: string | null, itemId: string, patch: Partial<EventInventoryTick>) {
+    if (date === null) {
+      setTicks((prev) => ({ ...prev, [itemId]: { ...(prev[itemId] ?? EMPTY_TICK), ...patch } }));
+    } else {
+      setTicksByDate((prev) => {
+        const day = prev[date] ?? {};
+        return { ...prev, [date]: { ...day, [itemId]: { ...(day[itemId] ?? EMPTY_TICK), ...patch } } };
+      });
+    }
   }
 
   async function save() {
     setBusy(true);
     try {
-      // Only send ticks the caller can actually edit — the server would
-      // reject the rest anyway, and this keeps the audit trail clean.
-      const payload: Record<string, EventInventoryTick> = {};
-      for (const item of items) {
-        if (!canEditDept(item.dept)) continue;
-        payload[item.id] = tickFor(item.id);
+      // Send only the items this user can edit, for the mode on screen.
+      const mine = items.filter((i) => editableDepts.has(i.dept));
+      const payload: {
+        applyAllDates: boolean;
+        ticks?: Listing;
+        ticksByDate?: Record<string, Listing>;
+      } = { applyAllDates: applyAll };
+      if (singleListing) {
+        payload.ticks = Object.fromEntries(mine.map((i) => [i.id, tickFor(null, i.id)]));
+      } else {
+        payload.ticksByDate = Object.fromEntries(
+          dates.map((d) => [d, Object.fromEntries(mine.map((i) => [i.id, tickFor(d, i.id)]))]),
+        );
       }
       const res = await fetch(apiPath(`/api/inventory/event/${bookingId}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticks: payload }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -160,6 +154,7 @@ export function EventInventoryView({
       }
       const { record } = await res.json();
       setTicks(record.ticks ?? {});
+      setTicksByDate(record.ticksByDate ?? {});
       toast.success("Inventory checklist saved", { position: "bottom-center" });
       router.refresh();
     } catch (e) {
@@ -169,75 +164,27 @@ export function EventInventoryView({
     }
   }
 
-  async function saveInventoryDates() {
-    if (invStart && invEnd && invStart > invEnd) {
-      toast.error("Start date must be on or before end date.");
-      return;
-    }
-    setSavingDates(true);
-    try {
-      const res = await fetch(apiPath(`/api/inventory/event/${bookingId}/dates`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start: invStart || undefined, end: invEnd || undefined }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to save dates");
-      }
-      const { inventoryDates } = (await res.json()) as {
-        inventoryDates?: { start?: string; end?: string };
-      };
-      setSavedInvStart(inventoryDates?.start ?? "");
-      setSavedInvEnd(inventoryDates?.end ?? "");
-      toast.success("Inventory dates saved", { position: "bottom-center" });
-      router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setSavingDates(false);
-    }
-  }
-
-  // Effective dates for the exports: use the inventory-specific
-  // override (last SAVED values, not the dirty draft) whenever either
-  // bound is set, falling back to the Sheet dates for any empty bound.
-  const effectiveStart = savedInvStart || startDate;
-  const effectiveEnd = savedInvEnd || endDate;
-
-  function doExportCsv() {
-    exportInventoryCsv({
+  function exportBundle() {
+    const visibleItems = items.filter((i) => visibleDepts.includes(i.dept));
+    return {
       bookingId,
       displayTitle,
       clientName,
       venue,
-      startDate: effectiveStart,
-      endDate: effectiveEnd,
+      startDate,
+      endDate,
       statusLabel,
-      items,
-      ticks,
-    });
+      items: visibleItems,
+      sheets: singleListing
+        ? [{ label: rangeLabel, ticks }]
+        : dates.map((d) => ({ label: dayLabel(d), ticks: ticksByDate[d] ?? {} })),
+    };
   }
 
-  async function doExportPdf() {
-    try {
-      await exportInventoryPdf({
-        bookingId,
-        displayTitle,
-        clientName,
-        venue,
-        startDate: effectiveStart,
-        endDate: effectiveEnd,
-        statusLabel,
-        items,
-        ticks,
-      });
-    } catch (e) {
-      toast.error(`PDF export failed: ${(e as Error).message}`);
-    }
-  }
-
-  const canEditAny = !locked && editableDepts.size > 0;
+  /** Boxes for one department: one whole-event box, or one per day. */
+  const boxes: { key: string; label: string; date: string | null }[] = singleListing
+    ? [{ key: "all", label: rangeLabel, date: null }]
+    : dates.map((d) => ({ key: d, label: dayLabel(d), date: d }));
 
   return (
     <Card>
@@ -246,13 +193,6 @@ export function EventInventoryView({
           <Boxes className="h-4 w-4 text-accent" />
           <span>Inventory checklist</span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {/* Dept filter — defaults to the user's primary dept so a
-                Tech Admin opening an event lands on TECH_OPS, etc.
-                "All departments" is the comprehensive view option; for
-                a strict-scope user (SALES_ADMIN, TECH_ADMIN, etc.) this
-                means "every dept you can access" — the list below is
-                narrowed to the depts actually present in `items`, which
-                the server has pre-filtered via canViewInventory. */}
             <label
               htmlFor="inventory-dept-filter"
               className="inline-flex items-center gap-1 text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground"
@@ -263,7 +203,7 @@ export function EventInventoryView({
             <select
               id="inventory-dept-filter"
               value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value as DeptFilter)}
+              onChange={(e) => setDeptFilter(e.target.value)}
               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
               aria-label="Filter checklist by department"
             >
@@ -274,19 +214,20 @@ export function EventInventoryView({
                 </option>
               ))}
             </select>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={doExportCsv}
-              className="gap-1.5"
-            >
+            <Button variant="outline" size="sm" onClick={() => exportInventoryCsv(exportBundle())} className="gap-1.5">
               <FileDown className="h-3.5 w-3.5" />
               Export CSV
             </Button>
             <Button
               variant="outline"
               size="sm"
-              onClick={doExportPdf}
+              onClick={async () => {
+                try {
+                  await exportInventoryPdf(exportBundle());
+                } catch (e) {
+                  toast.error(`PDF export failed: ${(e as Error).message}`);
+                }
+              }}
               className="gap-1.5"
             >
               <Download className="h-3.5 w-3.5" />
@@ -296,177 +237,115 @@ export function EventInventoryView({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
-        {/* Inventory date range — defaults to the event's own Sheet
-            dates, overridable per booking if dept needs the equipment
-            reserved for a wider window (e.g. day-before setup). The
-            exports read these back via `effectiveStart` / `effectiveEnd`.
-            Edit is gated by canEditAnyInventoryDept server-side; the UI
-            disables the inputs for viewers who can't edit any dept. */}
-        <div className="rounded-md border p-3 flex flex-col sm:flex-row sm:items-end gap-3">
-          <div className="flex-1 space-y-1">
-            <label
-              htmlFor="inv-start-date"
-              className="text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground"
-            >
-              Inventory start date
-            </label>
-            <Input
-              id="inv-start-date"
-              type="date"
-              value={invStart}
-              onChange={(e) => setInvStart(e.target.value)}
-              disabled={!canEditAny || savingDates}
-              className="h-9"
-              aria-label="Inventory start date"
+        <div className="flex justify-end">
+          <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none">
+            <Checkbox
+              checked={applyAll}
+              disabled={!canEditAny || busy}
+              onCheckedChange={(v) => setApplyAll(v === true)}
+              aria-label="Apply inventory listing to all dates"
             />
-          </div>
-          <div className="flex-1 space-y-1">
-            <label
-              htmlFor="inv-end-date"
-              className="text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground"
-            >
-              Inventory end date
-            </label>
-            <Input
-              id="inv-end-date"
-              type="date"
-              value={invEnd}
-              onChange={(e) => setInvEnd(e.target.value)}
-              disabled={!canEditAny || savingDates}
-              className="h-9"
-              aria-label="Inventory end date"
-            />
-          </div>
-          {canEditAny && (
-            <div className="shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={saveInventoryDates}
-                disabled={savingDates || !datesDirty}
-                className="gap-1.5 h-9"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {savingDates ? "Saving…" : "Save dates"}
-              </Button>
-            </div>
-          )}
+            Apply inventory listing to all dates
+          </label>
         </div>
-        {!savedInvStart && !savedInvEnd && (startDate || endDate) && (
-          <div className="text-[0.7rem] text-muted-foreground -mt-3">
-            Defaults shown are the event&apos;s own dates from the Sales
-            sheet. Save to override for the inventory checklist only.
+        {!applyAll && dates.length === 0 && (
+          <div className="text-xs text-muted-foreground text-right -mt-3">
+            Event dates are TBC in the Magnet sheet — showing one listing until they are set.
           </div>
         )}
 
-        {/* Single-dept filter with zero items — show an empty state so
-            the filter looks responsive rather than silently rendering
-            nothing (which would read as broken UI). "All" view omits
-            empty depts as before. */}
-        {deptFilter !== "ALL" && (grouped.get(deptFilter) ?? []).length === 0 && (
-          <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            No items in the {deptFilter} section yet.
-          </div>
-        )}
         {visibleDepts.map((dept) => {
           const list = grouped.get(dept) ?? [];
-          const canEdit = !locked && canEditDept(dept);
-          const header = (
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <span>{dept}</span>
-              {!canEdit && (
-                <span className="inline-flex items-center gap-1 text-[0.65rem] font-mono font-normal uppercase tracking-widest text-muted-foreground">
-                  <Lock className="h-3 w-3" />
-                  read-only
-                </span>
-              )}
-            </div>
-          );
-          // Every registered department gets a section, even with no assets
-          // yet (assets are added / transferred on the Inventory page).
-          if (list.length === 0) {
-            if (deptFilter !== "ALL") return null;
-            return (
-              <div key={dept} className="space-y-2">
-                {header}
+          const canEdit = editableDepts.has(dept);
+          return (
+            <div key={dept} className="space-y-2">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <span>{dept}</span>
+                {!canEdit && (
+                  <span className="inline-flex items-center gap-1 text-[0.65rem] font-mono font-normal uppercase tracking-widest text-muted-foreground">
+                    <Lock className="h-3 w-3" />
+                    read-only
+                  </span>
+                )}
+              </div>
+
+              {list.length === 0 ? (
                 <div className="rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">
                   No inventory assets registered for {dept}.
                 </div>
-              </div>
-            );
-          }
-          return (
-            <div key={dept} className="space-y-2">
-              {header}
-              <div className="rounded-md border overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs">
-                    <tr>
-                      <th className="text-left px-2 py-1.5">Items</th>
-                      <th className="w-24 text-center px-2 py-1.5">Required?</th>
-                      <th className="w-20 text-center px-2 py-1.5">Quantity</th>
-                      <th className="w-24 text-center px-2 py-1.5">Prepared?</th>
-                      <th className="w-32 text-center px-2 py-1.5">Item at Warehouse?</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((item) => {
-                      const t = tickFor(item.id);
-                      return (
-                        <tr key={item.id} className="border-t">
-                          <td className="px-2 py-1.5">{item.name}</td>
-                          <td className="text-center px-2 py-1.5">
-                            <Checkbox
-                              checked={t.required}
-                              disabled={!canEdit}
-                              onCheckedChange={(v) =>
-                                updateTick(item.id, { required: v === true })
-                              }
-                              aria-label={`Required: ${item.name}`}
-                            />
-                          </td>
-                          <td className="text-center px-2 py-1.5">
-                            <Input
-                              type="number"
-                              min={0}
-                              step={1}
-                              value={t.quantity}
-                              disabled={!canEdit}
-                              onChange={(e) =>
-                                updateTick(item.id, {
-                                  quantity: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="h-8 text-sm text-center w-16 mx-auto"
-                              aria-label={`Quantity: ${item.name}`}
-                            />
-                          </td>
-                          <td className="text-center px-2 py-1.5">
-                            <Checkbox
-                              checked={t.prepared}
-                              disabled={!canEdit}
-                              onCheckedChange={(v) =>
-                                updateTick(item.id, { prepared: v === true })
-                              }
-                              aria-label={`Prepared: ${item.name}`}
-                            />
-                          </td>
-                          <td className="text-center px-2 py-1.5">
-                            <Checkbox
-                              checked={t.atWarehouse}
-                              disabled={!canEdit}
-                              onCheckedChange={(v) =>
-                                updateTick(item.id, { atWarehouse: v === true })
-                              }
-                              aria-label={`At warehouse: ${item.name}`}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              ) : (
+                boxes.map((box) => (
+                  <div key={box.key} className="rounded-lg border p-3 space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium">
+                      <CalendarDays className="h-3.5 w-3.5 text-accent" />
+                      <span>{box.label}</span>
+                    </div>
+                    <div className="rounded-md border overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="bg-muted/40 text-xs">
+                          <tr>
+                            <th className="text-left px-2 py-1.5">Items</th>
+                            <th className="w-24 text-center px-2 py-1.5">Required?</th>
+                            <th className="w-20 text-center px-2 py-1.5">Quantity</th>
+                            <th className="w-24 text-center px-2 py-1.5">Prepared?</th>
+                            <th className="w-32 text-center px-2 py-1.5">Item at Warehouse?</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {list.map((item) => {
+                            const t = tickFor(box.date, item.id);
+                            return (
+                              <tr key={item.id} className="border-t">
+                                <td className="px-2 py-1.5">{item.name}</td>
+                                <td className="text-center px-2 py-1.5">
+                                  <Checkbox
+                                    checked={t.required}
+                                    disabled={!canEdit}
+                                    onCheckedChange={(v) => updateTick(box.date, item.id, { required: v === true })}
+                                    aria-label={`Required: ${item.name}`}
+                                  />
+                                </td>
+                                <td className="text-center px-2 py-1.5">
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    step={1}
+                                    value={t.quantity}
+                                    disabled={!canEdit}
+                                    onChange={(e) =>
+                                      updateTick(box.date, item.id, {
+                                        quantity: Math.max(0, Number(e.target.value) || 0),
+                                      })
+                                    }
+                                    className="h-8 text-sm text-center w-16 mx-auto"
+                                    aria-label={`Quantity: ${item.name}`}
+                                  />
+                                </td>
+                                <td className="text-center px-2 py-1.5">
+                                  <Checkbox
+                                    checked={t.prepared}
+                                    disabled={!canEdit}
+                                    onCheckedChange={(v) => updateTick(box.date, item.id, { prepared: v === true })}
+                                    aria-label={`Prepared: ${item.name}`}
+                                  />
+                                </td>
+                                <td className="text-center px-2 py-1.5">
+                                  <Checkbox
+                                    checked={t.atWarehouse}
+                                    disabled={!canEdit}
+                                    onCheckedChange={(v) => updateTick(box.date, item.id, { atWarehouse: v === true })}
+                                    aria-label={`At warehouse: ${item.name}`}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           );
         })}

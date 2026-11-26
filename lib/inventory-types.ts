@@ -47,8 +47,14 @@ export interface EventInventoryTick {
 export interface EventInventoryRecord {
   /** Magnet EventID, or the BookingID when a booking has no EventID. */
   eventKey: string;
-  /** Sparse — only items with any non-default state need to be present. */
+  /** "Apply inventory listing to all dates": true = one listing for the
+   *  whole event (`ticks`); false = one listing per event day
+   *  (`ticksByDate`). Both are stored, so switching never loses data. */
+  applyAllDates: boolean;
+  /** Whole-event listing. Sparse — only non-default items are present. */
   ticks: Record<string, EventInventoryTick>;
+  /** Per-day listings, keyed YYYY-MM-DD, each sparse like `ticks`. */
+  ticksByDate: Record<string, Record<string, EventInventoryTick>>;
   updatedAt: string;
   updatedByUserId?: string;
 }

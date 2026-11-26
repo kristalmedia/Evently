@@ -82,7 +82,9 @@ export async function loadInventoryFromDb(): Promise<void> {
   const items = await query<ItemRow>("SELECT * FROM inventory_items");
   const ticks = await query<{
     event_key: string;
+    apply_all_dates: boolean;
     ticks: Record<string, EventInventoryTick>;
+    ticks_by_date: Record<string, Record<string, EventInventoryTick>>;
     updated_at: Date;
     updated_by_user_id: string | null;
   }>("SELECT * FROM event_inventory");
@@ -93,7 +95,9 @@ export async function loadInventoryFromDb(): Promise<void> {
         r.event_key,
         {
           eventKey: r.event_key,
+          applyAllDates: r.apply_all_dates,
           ticks: r.ticks ?? {},
+          ticksByDate: r.ticks_by_date ?? {},
           updatedAt: new Date(r.updated_at).toISOString(),
           updatedByUserId: r.updated_by_user_id ?? undefined,
         },
@@ -208,44 +212,72 @@ export async function reassignCatalogDepartment(fromDept: string, toDept: string
 
 // ─── Per-event ticks ──────────────────────────────────────────────────────
 
-/** One event's tick record (empty when never touched). */
+/** One event's checklist record (empty, whole-event mode when never touched). */
 export function getEventInventory(eventKey: string): EventInventoryRecord {
   return (
     state().events.get(eventKey) ?? {
       eventKey,
+      applyAllDates: true,
       ticks: {},
+      ticksByDate: {},
       updatedAt: new Date().toISOString(),
     }
   );
 }
 
-/** Merge a partial set of tick updates into an event's record. Item ids not
- *  in `patch` are untouched, so each department saves only its own items. */
-export async function saveEventInventoryTicks(input: {
+function isEmptyTick(t: EventInventoryTick): boolean {
+  return !t.required && !t.prepared && !t.atWarehouse && t.quantity === 0;
+}
+
+/** Merge item ticks into a sparse listing (empty ticks are dropped). */
+function mergeTicks(
+  base: Record<string, EventInventoryTick>,
+  patch: Record<string, EventInventoryTick>,
+): Record<string, EventInventoryTick> {
+  const next = { ...base };
+  for (const [itemId, tick] of Object.entries(patch)) {
+    if (isEmptyTick(tick)) delete next[itemId];
+    else next[itemId] = tick;
+  }
+  return next;
+}
+
+/** Save an event's checklist. Every part is optional and merged:
+ *   - applyAllDates: switch between one whole-event listing and per-day
+ *     listings (both are kept, so switching never loses entries);
+ *   - ticks: items in the whole-event listing;
+ *   - ticksByDate: items per day (YYYY-MM-DD).
+ *  Item ids not in a patch are untouched, so each department only writes
+ *  its own items. */
+export async function saveEventInventory(input: {
   eventKey: string;
-  patch: Record<string, EventInventoryTick>;
+  applyAllDates?: boolean;
+  ticks?: Record<string, EventInventoryTick>;
+  ticksByDate?: Record<string, Record<string, EventInventoryTick>>;
   userId: string;
 }): Promise<EventInventoryRecord> {
   const current = getEventInventory(input.eventKey);
-  const nextTicks: Record<string, EventInventoryTick> = { ...current.ticks };
-  for (const [itemId, tick] of Object.entries(input.patch)) {
-    const isEmpty =
-      !tick.required && !tick.prepared && !tick.atWarehouse && tick.quantity === 0;
-    if (isEmpty) delete nextTicks[itemId];
-    else nextTicks[itemId] = tick;
+  const ticksByDate = { ...current.ticksByDate };
+  for (const [date, patch] of Object.entries(input.ticksByDate ?? {})) {
+    const merged = mergeTicks(ticksByDate[date] ?? {}, patch);
+    if (Object.keys(merged).length === 0) delete ticksByDate[date];
+    else ticksByDate[date] = merged;
   }
   const next: EventInventoryRecord = {
     eventKey: input.eventKey,
-    ticks: nextTicks,
+    applyAllDates: input.applyAllDates ?? current.applyAllDates,
+    ticks: mergeTicks(current.ticks, input.ticks ?? {}),
+    ticksByDate,
     updatedAt: new Date().toISOString(),
     updatedByUserId: input.userId,
   };
   await query(
-    `INSERT INTO event_inventory (event_key, ticks, updated_at, updated_by_user_id)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (event_key) DO UPDATE SET ticks = EXCLUDED.ticks,
+    `INSERT INTO event_inventory (event_key, apply_all_dates, ticks, ticks_by_date, updated_at, updated_by_user_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (event_key) DO UPDATE SET apply_all_dates = EXCLUDED.apply_all_dates,
+       ticks = EXCLUDED.ticks, ticks_by_date = EXCLUDED.ticks_by_date,
        updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id`,
-    [next.eventKey, JSON.stringify(next.ticks), next.updatedAt, next.updatedByUserId],
+    [next.eventKey, next.applyAllDates, JSON.stringify(next.ticks), JSON.stringify(next.ticksByDate), next.updatedAt, next.updatedByUserId],
   );
   state().events.set(next.eventKey, next);
   return next;

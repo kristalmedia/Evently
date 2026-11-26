@@ -204,7 +204,9 @@ async function importOrSeed(): Promise<void> {
       const prev = merged.get(key);
       merged.set(key, {
         eventKey: key,
+        applyAllDates: true,
         ticks: { ...(prev?.ticks ?? {}), ...r.ticks },
+        ticksByDate: {},
         updatedAt: r.updatedAt,
         updatedByUserId: r.updatedByUserId,
       });

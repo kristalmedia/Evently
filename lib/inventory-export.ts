@@ -31,11 +31,13 @@ export interface InventoryExportBundle {
    *  caller formats to display text. */
   statusLabel?: string;
   items: CatalogItem[];
-  ticks: Record<string, EventInventoryTick>;
+  /** One listing per sheet: a single "26 Nov – 29 Nov 2026" sheet when the
+   *  checklist applies to all dates, otherwise one sheet per event day. */
+  sheets: { label: string; ticks: Record<string, EventInventoryTick> }[];
 }
 
-function tickFor(bundle: InventoryExportBundle, itemId: string): EventInventoryTick {
-  return bundle.ticks[itemId] ?? EMPTY_TICK;
+function tickIn(ticks: Record<string, EventInventoryTick>, itemId: string): EventInventoryTick {
+  return ticks[itemId] ?? EMPTY_TICK;
 }
 
 function csvField(v: unknown): string {
@@ -89,6 +91,7 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
     "Event Name",
     "Start Date",
     "End Date",
+    "Inventory Date",
     "Department",
     "Item",
     "Required",
@@ -100,14 +103,16 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
   const grouped = groupByDept(bundle.items);
   const start = bundle.startDate?.trim() || "TBC";
   const end = bundle.endDate?.trim() || "TBC";
+  for (const sheet of bundle.sheets) {
   for (const [dept, items] of grouped) {
     for (const item of items) {
-      const t = tickFor(bundle, item.id);
+      const t = tickIn(sheet.ticks, item.id);
       lines.push(
         [
           bundle.displayTitle,
           start,
           end,
+          sheet.label,
           dept,
           item.name,
           bool(t.required),
@@ -119,6 +124,7 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
           .join(","),
       );
     }
+  }
   }
   const csv = "﻿" + lines.join("\r\n") + "\r\n";
   const filename = `inventory-${safeFilename(bundle.displayTitle)}-${todayStamp()}.csv`;
@@ -169,6 +175,16 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
 
   let cursorY = headerY + 28;
   const grouped = groupByDept(bundle.items);
+  for (const sheet of bundle.sheets) {
+  if (bundle.sheets.length > 1 || sheet.label) {
+    if (cursorY > pageHeight - 120) {
+      doc.addPage();
+      cursorY = 60;
+    }
+    doc.setFontSize(13);
+    doc.text(sheet.label, 40, cursorY);
+    cursorY += 20;
+  }
   for (const [dept, items] of grouped) {
     if (items.length === 0) continue;
     doc.setFontSize(12);
@@ -178,7 +194,7 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
       startY: cursorY,
       head: [["Item", "Required", "Qty", "Prepared", "At Warehouse", "Notes"]],
       body: items.map((item) => {
-        const t = tickFor(bundle, item.id);
+        const t = tickIn(sheet.ticks, item.id);
         return [
           item.name,
           bool(t.required),
@@ -195,6 +211,7 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
     });
     // jspdf-autotable stashes its final Y on the doc after each call.
     cursorY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? cursorY) + 24;
+  }
   }
 
   // ── Sign-off block pinned to the bottom of the current page ─────────────

@@ -647,27 +647,14 @@ export default async function EventDetailPage({
           displayTitle={kotgDisplayTitle(kotg)}
           clientName={kotgOrganizerLabel(kotg)}
           venue={kotg.booking.LocationDetails || undefined}
-          // Whole-event range (every booking row sharing the EventID), as
-          // YYYY-MM-DD — the format <input type="date"> needs.
-          startDate={earliestStart ?? undefined}
-          endDate={latestEnd ?? earliestStart ?? undefined}
-          // Resolve the EventStatus enum to a human label (e.g.
-          // "Confirmed Event" for PUBLISHED) using the canonical
-          // EVENT_STATUSES table. Falls back to the raw enum value for
-          // any unseen status — defensive, shouldn't fire in practice.
+          dates={eventDates}
           statusLabel={
             EVENT_STATUSES.find((s) => s.value === row.status)?.label ?? row.status
           }
-          initialInventoryDates={
-            shadow.inventoryDates
-              ? {
-                  start: normalizeSheetDate(shadow.inventoryDates.start) ?? undefined,
-                  end: normalizeSheetDate(shadow.inventoryDates.end) ?? undefined,
-                }
-              : undefined
-          }
           items={inventoryItems}
+          initialApplyAllDates={inventoryRecord.applyAllDates}
           initialTicks={inventoryRecord.ticks}
+          initialTicksByDate={inventoryRecord.ticksByDate}
           sections={inventorySections}
           locked={locked}
         />

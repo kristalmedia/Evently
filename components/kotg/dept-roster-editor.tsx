@@ -21,7 +21,7 @@ function makeSlotId(): string {
 /**
  * One department's roster card on the event page.
  *
- * Layout: one box per event day ("Date 1 · Mon, 1 Dec 2026", "Date 2 …"),
+ * Layout: one box per event day, headed by the date ("Mon, 01 Dec 2026"),
  * built from the `dates` prop (every day from the event's first start to its
  * last end). Each box holds that day's shifts — Start, End, Staff, Delete —
  * and its own "Add shift" button. The shift's date is implied by the box, so
@@ -73,8 +73,8 @@ export function DeptRosterEditor({
       new Set(slots.map((s) => s.date).filter((d) => d && !inRange.has(d))),
     ).sort();
     return [
-      ...dates.map((date, i) => ({ date, label: `Date ${i + 1}`, extra: false })),
-      ...extra.map((date) => ({ date, label: "Outside event dates", extra: true })),
+      ...dates.map((date) => ({ date, extra: false })),
+      ...extra.map((date) => ({ date, extra: true })),
     ];
   }, [dates, slots]);
 
@@ -157,10 +157,12 @@ export function DeptRosterEditor({
             >
               <div className="flex items-center gap-2 text-sm font-medium">
                 <CalendarDays className="h-3.5 w-3.5 text-accent" />
-                <span>{day.label}</span>
-                <span className="text-muted-foreground font-normal">
-                  · {formatDate(day.date, { weekday: "short", timeZone: "UTC" })}
-                </span>
+                <span>{formatDate(day.date, { weekday: "short", timeZone: "UTC" })}</span>
+                {day.extra && (
+                  <span className="text-xs font-normal text-amber-700 dark:text-amber-400">
+                    outside event dates
+                  </span>
+                )}
               </div>
 
               {daySlots.length === 0 ? (

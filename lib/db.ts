@@ -157,4 +157,16 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
       CREATE INDEX audit_log_created_at ON audit_log (created_at DESC);
     `,
   },
+  {
+    // Per-event inventory checklist by date: apply_all_dates = one listing
+    // for the whole event (uses "ticks"); otherwise one listing per event
+    // day in ticks_by_date { "YYYY-MM-DD": { itemId: tick } }. Both are
+    // kept, so switching modes never loses entries.
+    id: 2,
+    sql: `
+      ALTER TABLE event_inventory
+        ADD COLUMN apply_all_dates BOOLEAN NOT NULL DEFAULT TRUE,
+        ADD COLUMN ticks_by_date JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `,
+  },
 ];
