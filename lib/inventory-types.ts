@@ -21,7 +21,9 @@ export const LEGACY_INVENTORY_DEPT: Record<string, string> = {
   TECH_OPS: "Technical",
   CCM_TECH_OPS: "CCM",
   IT: "IT",
-  OTHERS: "Unassigned",
+  // "Unassigned" no longer exists; its seed asset (DJ Standees) belongs
+  // to CCM, matching where it was transferred on the live data.
+  OTHERS: "CCM",
 };
 
 export interface CatalogItem {

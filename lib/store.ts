@@ -130,7 +130,7 @@ export async function inviteUser(input: Omit<User, "id" | "createdAt" | "verific
 
 /**
  * Provision a Viewer account for a user who signed in via Microsoft Entra ID
- * but doesn't exist in Evently yet. Department "Unassigned" until a Super
+ * but doesn't exist in Evently yet. No department until a Super
  * Admin corrects it on the Users page.
  */
 export async function provisionEntraUser(input: { email: string; fullName: string }): Promise<User> {
@@ -139,7 +139,7 @@ export async function provisionEntraUser(input: { email: string; fullName: strin
     id: makeId("u"),
     fullName: input.fullName,
     email: input.email,
-    department: "Unassigned",
+    department: "",
     jobTitle: "Auto-provisioned via Microsoft sign-in",
     role: "VIEWER",
     status: "active",

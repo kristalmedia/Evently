@@ -26,12 +26,8 @@ const SEED_DEPARTMENTS = [
   "CCM",
   "HR",
   "General Manager",
-  "Unassigned",
 ] as const;
 
-/** The catch-all department. Built-in; receives users and inventory from
- *  deleted departments. */
-export const UNASSIGNED_DEPARTMENT = "Unassigned";
 
 /** Stable ids the permission rules are written against. */
 export const RULE_ROLES = ["SUPER_ADMIN", "ADMIN", "MANAGER", "VIEWER"] as const;
@@ -48,7 +44,7 @@ export interface DepartmentRecord {
   id: string;
   name: string;
   createdAt: string;
-  /** "Unassigned" only — can't be renamed or deleted. */
+  /** No department is built-in any more (kept for the column / old data). */
   builtin?: boolean;
 }
 
@@ -98,8 +94,8 @@ export async function loadOrgFromDb(): Promise<void> {
 }
 
 /** Database-level invariants, run at start-up (lib/db-init.ts): seed the
- *  default departments on an empty table, make sure "Unassigned" and the
- *  four rule roles exist and are built-in. Other rows are left as IT set them. */
+ *  default departments on an empty table and make sure the four rule roles
+ *  exist and are built-in. Other rows are left as IT set them. */
 export async function ensureOrgInvariants(): Promise<void> {
   const [{ n }] = await query<{ n: string }>("SELECT count(*)::text AS n FROM departments");
   if (Number(n) === 0) {
@@ -107,12 +103,6 @@ export async function ensureOrgInvariants(): Promise<void> {
       await query("INSERT INTO departments (id, name) VALUES ($1, $2)", [makeId("dept"), name]);
     }
   }
-  await query(
-    `INSERT INTO departments (id, name, builtin) SELECT $1, $2, TRUE
-     WHERE NOT EXISTS (SELECT 1 FROM departments WHERE lower(name) = lower($2))`,
-    [makeId("dept"), UNASSIGNED_DEPARTMENT],
-  );
-  await query("UPDATE departments SET builtin = (lower(name) = lower($1))", [UNASSIGNED_DEPARTMENT]);
 
   const base = Date.parse("2026-01-01T00:00:00.000Z");
   for (const [i, name] of RULE_ROLES.entries()) {
@@ -133,12 +123,10 @@ export function listDepartments(): DepartmentRecord[] {
   );
 }
 
-/** Department names in display order: alphabetical, Unassigned last. Used
- *  for Inventory sections and event roster cards. */
+/** Department names in display order (alphabetical). Used for Inventory
+ *  sections and event roster cards. */
 export function orderedDepartmentNames(): string[] {
-  const names = listDepartments().map((d) => d.name);
-  const rest = names.filter((n) => n !== UNASSIGNED_DEPARTMENT);
-  return names.includes(UNASSIGNED_DEPARTMENT) ? [...rest, UNASSIGNED_DEPARTMENT] : rest;
+  return listDepartments().map((d) => d.name);
 }
 
 export function getDepartmentById(id: string): DepartmentRecord | null {

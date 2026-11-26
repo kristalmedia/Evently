@@ -92,7 +92,7 @@ export function OrganizationTabs({
       toast.success(
         data.usersAffected > 0
           ? pendingDelete.kind === "department"
-            ? `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} moved to Unassigned.`
+            ? `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} left without a department — assign them on the Users page.`
             : `Deleted "${pendingDelete.name}" — ${data.usersAffected} user${data.usersAffected === 1 ? "" : "s"} still hold this role (treated as Viewer). Update them on the Users page.`
           : `Deleted "${pendingDelete.name}".`,
         { duration: data.usersAffected > 0 ? 7_000 : 3_000 },
@@ -154,7 +154,7 @@ export function OrganizationTabs({
             <DialogDescription>
               {pendingDelete?.kind === "role"
                 ? "The role will disappear from the Users dropdown. Users currently holding this role keep the assignment until you change it manually — the role string just stops resolving to a label."
-                : "The department, its roster card and its Inventory section disappear. Its users and inventory assets move to Unassigned."}
+                : "The department, its roster card and its Inventory section disappear. Its users are left without a department until you assign them one. A department that still owns inventory assets can't be deleted — transfer them first."}
               <br />
               <br />
               This action cannot be undone.

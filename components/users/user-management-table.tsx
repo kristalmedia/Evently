@@ -122,7 +122,7 @@ export function UserManagementTable({
   /** Department picker in edit mode — previously department was
    *  read-only on this page. The dropdown reads from the dynamic
    *  departments list (see /organization). */
-  const [editDepartment, setEditDepartment] = useState<Department>("Unassigned");
+  const [editDepartment, setEditDepartment] = useState<Department>("");
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
@@ -211,7 +211,9 @@ export function UserManagementTable({
     setEditing(u.id);
     setEditName(u.fullName);
     setEditRole(u.role);
-    setEditDepartment(u.department);
+    // A user with no department (new Microsoft sign-in, or their department
+    // was deleted) starts on the "Select department" placeholder.
+    setEditDepartment(DEPARTMENT_NAMES.includes(u.department) ? u.department : "");
   }
 
   function cancelEdit() {
@@ -254,7 +256,8 @@ export function UserManagementTable({
       body: JSON.stringify({
         fullName: trimmed,
         role: editRole,
-        department: editDepartment,
+        // Only send a department once one is picked.
+        ...(editDepartment ? { department: editDepartment } : {}),
       }),
     });
     if (!res.ok) {
@@ -365,7 +368,7 @@ export function UserManagementTable({
                           onValueChange={(v) => setEditDepartment(v as Department)}
                         >
                           <SelectTrigger className="w-[180px]" aria-label="Department">
-                            <SelectValue />
+                            <SelectValue placeholder="Select department" />
                           </SelectTrigger>
                           <SelectContent>
                             {DEPARTMENT_NAMES.map((d) => (
@@ -376,7 +379,7 @@ export function UserManagementTable({
                           </SelectContent>
                         </Select>
                       ) : (
-                        u.department
+                        u.department || <span className="italic">No department</span>
                       )}
                     </TableCell>
                     <TableCell>
@@ -602,8 +605,7 @@ function AddUserDialog({
   // mounts with a resolved value. Prevents a Radix "value not in list"
   // crash if IT deletes the enum defaults from /organization.
   const defaultDept: Department =
-    (departmentNames.includes("Sales" as Department) ? "Sales" : departmentNames[0]) ??
-    ("Unassigned" as Department);
+    (departmentNames.includes("Sales" as Department) ? "Sales" : departmentNames[0]) ?? "";
   const defaultRole: string =
     roleOptions.find((r) => r.name === "VIEWER")?.name ?? roleOptions[0]?.name ?? "VIEWER";
 

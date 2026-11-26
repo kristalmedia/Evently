@@ -42,7 +42,7 @@ export type Role =
   | "TECH_ADMIN";
 
 /** A registered department NAME (Organization page — lib/org-store.ts).
- *  Dynamic, so typed as string. "Unassigned" is the built-in catch-all
+ *  Dynamic, so typed as string. An empty string means "no department"
  *  that Entra auto-provisioned accounts land in. */
 export type Department = string;
 

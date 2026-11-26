@@ -8,9 +8,12 @@ import {
   updateDepartment,
 } from "@/lib/org-store";
 import { getAllUsers, logAudit, upsertUser } from "@/lib/store";
-import { reassignCatalogDepartment, renameInventoryDeptSetting } from "@/lib/inventory-store";
+import {
+  listCatalogItems,
+  reassignCatalogDepartment,
+  renameInventoryDeptSetting,
+} from "@/lib/inventory-store";
 import { renameRosterDepartment } from "@/lib/shadow-events";
-import { UNASSIGNED_DEPARTMENT } from "@/lib/org-store";
 
 /** Move every user in department `from` to `to`. Returns the count. */
 async function moveUsers(from: string, to: string): Promise<number> {
@@ -93,21 +96,27 @@ export async function DELETE(
       { status: 400 },
     );
   }
-  // Count how many users still carry this department as a courtesy heads-up.
-  // Delete goes through either way — the UI's confirm dialog quotes this
-  // number back so IT doesn't nuke a dept out from under 20 live users by
-  // accident.
+  // A department that still owns inventory can't be deleted — its assets
+  // would have nowhere to go. Transfer them first (Inventory page).
+  const assets = listCatalogItems().filter((i) => i.dept === existing.name).length;
+  if (assets > 0) {
+    return NextResponse.json(
+      {
+        error: `"${existing.name}" still owns ${assets} inventory asset${assets === 1 ? "" : "s"}. Transfer ${assets === 1 ? "it" : "them"} to another department on the Inventory page first.`,
+      },
+      { status: 409 },
+    );
+  }
   const ok = await deleteDepartment(id);
   if (!ok) {
     return NextResponse.json({ error: "Delete failed." }, { status: 500 });
   }
-  // Users and assets of a deleted department fall back to Unassigned.
-  const inUse = await moveUsers(existing.name, UNASSIGNED_DEPARTMENT);
-  const assetsMoved = await reassignCatalogDepartment(existing.name, UNASSIGNED_DEPARTMENT);
+  // Its users are left without a department until a Super Admin assigns one.
+  const inUse = await moveUsers(existing.name, "");
   await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
-    details: `Organization: deleted department "${existing.name}" (${inUse} user${inUse === 1 ? "" : "s"} and ${assetsMoved} asset${assetsMoved === 1 ? "" : "s"} moved to Unassigned)`,
+    details: `Organization: deleted department "${existing.name}" (${inUse} user${inUse === 1 ? "" : "s"} left without a department)`,
   });
   return NextResponse.json({ ok: true, usersAffected: inUse });
 }

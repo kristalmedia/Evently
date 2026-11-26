@@ -180,4 +180,17 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
       ALTER TABLE event_inventory DROP COLUMN apply_all_dates;
     `,
   },
+  {
+    // "Unassigned" is no longer a department. Remove it where nothing uses
+    // it (a copy still holding users or assets stays as a normal,
+    // deletable department). No department is built-in any more.
+    id: 4,
+    sql: `
+      DELETE FROM departments d
+       WHERE lower(d.name) = 'unassigned'
+         AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.department) = lower(d.name))
+         AND NOT EXISTS (SELECT 1 FROM inventory_items i WHERE lower(i.department) = lower(d.name));
+      UPDATE departments SET builtin = FALSE;
+    `,
+  },
 ];
