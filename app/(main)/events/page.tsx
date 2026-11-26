@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { EventsTable } from "@/components/events/events-table";
 import { requireSession } from "@/lib/auth";
-import { canApproveEvent, canEditEvent } from "@/lib/permissions";
+import { canEditEvent, ruleRoleOf } from "@/lib/permissions";
 import { getKotgBookingsWithClients } from "@/lib/google-sheets";
 import { reconcileKotgBookings } from "@/lib/kotg-sync";
 import {
@@ -59,7 +59,11 @@ export default async function EventsPage() {
         <EventsTable
           rows={rows}
           canEdit={canEditEvent(user)}
-          canApprove={canApproveEvent(user)}
+          approverRole={
+            ruleRoleOf(user) === "FIRST_APPROVER" || ruleRoleOf(user) === "SECOND_APPROVER"
+              ? (ruleRoleOf(user) as "FIRST_APPROVER" | "SECOND_APPROVER")
+              : null
+          }
         />
       )}
     </div>

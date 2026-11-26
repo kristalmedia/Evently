@@ -1,3 +1,4 @@
+import { stageOf } from "@/lib/approval";
 import { eventKeyOf } from "@/lib/kotg-client";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/shared/page-header";
@@ -42,7 +43,7 @@ export default async function ReportsPage() {
       b.booking.Status,
       shadow?.eventlyStatus,
       b.booking.EndDate,
-      shadow?.approval?.approved === true,
+      stageOf(shadow?.approvalWorkflow),
     );
     // Attendance headcount lives on none of the new records — the Sheet
     // doesn't carry it and the shadow store's minimum viable slice omits

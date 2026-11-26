@@ -1,3 +1,4 @@
+import { stageOf } from "@/lib/approval";
 import { eventKeyOf } from "@/lib/kotg-client";
 import { PageHeader } from "@/components/shared/page-header";
 import { EventsCalendar } from "@/components/events/events-calendar";
@@ -53,7 +54,7 @@ export default async function CalendarPage() {
         b.booking.Status,
         getShadowEvent(eventKeyOf(b))?.eventlyStatus,
         b.booking.EndDate,
-        getShadowEvent(eventKeyOf(b))?.approval?.approved === true,
+        stageOf(getShadowEvent(eventKeyOf(b))?.approvalWorkflow),
       ),
       category: inferKotgCategory(b),
       venue: b.booking.LocationDetails || undefined,

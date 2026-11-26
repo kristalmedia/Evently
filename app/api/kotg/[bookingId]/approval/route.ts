@@ -1,51 +1,346 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { canApproveEvent } from "@/lib/permissions";
+import {
+  canSubmitForApproval,
+  canWriteDepartment,
+  ruleRoleOf,
+  type RuleRole,
+} from "@/lib/permissions";
 import { eventKeyOrError } from "@/lib/event-lock";
-import { setEventApproval } from "@/lib/shadow-events";
-import { logAudit } from "@/lib/store";
+import {
+  getOrCreateShadowEvent,
+  rosterDepartmentNames,
+  setApprovalWorkflow,
+} from "@/lib/shadow-events";
+import { getAllUsers, logAudit, pushNotificationTo } from "@/lib/store";
+import { getKotgBookingsWithClients } from "@/lib/google-sheets";
+import { kotgDisplayTitle } from "@/lib/kotg-projection";
+import {
+  allDeptRostersDone,
+  resolveItemOptions,
+  SALES_DEPARTMENT,
+  stageOf,
+  type ApprovalActor,
+  type EventApprovalWorkflow,
+  type ResolveItem,
+} from "@/lib/approval";
+import type { Notification, User } from "@/lib/types";
 
 /**
- * POST — Manager approval lock. Body: { approved: boolean }.
+ * POST — two-stage approval workflow (lib/approval.ts). Body:
  *
- *   approved: true   "Review & Approve" / "Submit Approval": locks every
- *                    input and write endpoint on the event for every role,
- *                    Super Admin included.
- *   approved: false  "Revoke Approval": unlocks so Admins can edit again.
+ *   { action: "submit" }      Sales Admin / Super Admin, when every
+ *                             department card is green (DRAFT, or PENDING_
+ *                             RESOLVE with every item resolved)
+ *                             → PENDING_FIRST, First Approvers notified.
+ *   { action: "accept" }      First Approver on PENDING_FIRST → PARTIALLY_
+ *                             APPROVED (Second Approvers notified); Second
+ *                             Approver on PARTIALLY_APPROVED → FULLY_APPROVED.
+ *   { action: "reject", reason, itemKeys }
+ *                             The approver whose turn it is → PENDING_RESOLVE;
+ *                             the responsible departments' Admins notified,
+ *                             only the ticked parts unlock for them.
+ *   { action: "resolve", itemKey }
+ *                             An Admin of the item's department (or Super
+ *                             Admin) marks one item resolved; it locks again.
+ *   { action: "revoke" }      Either approver on FULLY_APPROVED → DRAFT
+ *                             (unlocked), as the old Manager "Revoke".
  *
- * The lock is stored once per event (Magnet EventID), so it holds for every
- * booking row of the event, whichever booking URL it was opened through.
- *
- * Auth: Manager role only (events.approve — Super Admin is deliberately
- * excluded per the rules).
+ * Notifications are in-app only for now (email is switched off).
  */
+
+type Action = "submit" | "accept" | "reject" | "resolve" | "revoke";
+
+function err(message: string, status: number) {
+  return NextResponse.json({ error: message }, { status });
+}
+
+function activeUsersWhere(pred: (u: User) => boolean): User[] {
+  return getAllUsers().filter((u) => u.status === "active" && pred(u));
+}
+
+function withRole(role: RuleRole): User[] {
+  return activeUsersWhere((u) => ruleRoleOf(u) === role);
+}
+
+function adminsOf(department: string): User[] {
+  return activeUsersWhere((u) => ruleRoleOf(u) === "ADMIN" && u.department === department);
+}
+
+async function notify(
+  recipients: Array<User | string | undefined>,
+  except: string,
+  input: Omit<Notification, "id" | "createdAt" | "recipientUserId">,
+) {
+  const ids = new Set<string>();
+  for (const r of recipients) {
+    const id = typeof r === "string" ? r : r?.id;
+    if (id && id !== except) ids.add(id);
+  }
+  for (const id of ids) await pushNotificationTo(id, input);
+}
+
+async function eventNameFor(bookingId: string): Promise<string> {
+  try {
+    const all = await getKotgBookingsWithClients();
+    const b = all.find((x) => x.booking.BookingID === bookingId);
+    if (b) return b.event?.EventName?.trim() || kotgDisplayTitle(b);
+  } catch {
+    // Name is cosmetic — fall through.
+  }
+  return `Booking ${bookingId}`;
+}
+
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ bookingId: string }> },
 ) {
   const session = await getSession();
   const user = session?.user;
-  if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
-  if (!canApproveEvent(user)) {
-    return NextResponse.json({ error: "Only Managers can approve events." }, { status: 403 });
-  }
+  if (!user) return err("Unauthenticated", 401);
   const { bookingId } = await params;
-  const body = (await req.json().catch(() => ({}))) as { approved?: unknown };
-  if (typeof body.approved !== "boolean") {
-    return NextResponse.json({ error: "approved must be true or false." }, { status: 400 });
+  const body = (await req.json().catch(() => ({}))) as {
+    action?: unknown;
+    reason?: unknown;
+    itemKeys?: unknown;
+    itemKey?: unknown;
+  };
+  const action = body.action as Action;
+  if (!["submit", "accept", "reject", "resolve", "revoke"].includes(action)) {
+    return err("Unknown action.", 400);
   }
 
   const resolved = await eventKeyOrError(bookingId);
   if (resolved.error) return resolved.error;
   const eventKey = resolved.eventKey;
 
-  await setEventApproval(eventKey, body.approved, user);
+  const shadow = getOrCreateShadowEvent(eventKey);
+  const current: EventApprovalWorkflow = shadow.approvalWorkflow ?? { stage: "DRAFT", history: [] };
+  const stage = stageOf(current);
+  const role = ruleRoleOf(user);
+  const now = new Date().toISOString();
+  const me: ApprovalActor = { userId: user.id, name: user.fullName, at: now };
+  const departments = rosterDepartmentNames();
+  const eventName = await eventNameFor(bookingId);
+  const link = { eventId: bookingId };
 
+  let next: EventApprovalWorkflow;
+  let audit: string;
+  // Notifications go out only after the new stage is saved.
+  const outbox: Array<() => Promise<void>> = [];
+  const queue = (...args: Parameters<typeof notify>) => {
+    outbox.push(() => notify(...args));
+  };
+
+  switch (action) {
+    case "submit": {
+      if (!canSubmitForApproval(user)) {
+        return err("Only Sales Admins and Super Admins can submit an event for approval.", 403);
+      }
+      const unresolved = current.rejection?.items.filter((i) => !i.resolved) ?? [];
+      const canResubmit = stage === "PENDING_RESOLVE" && unresolved.length === 0;
+      if (stage !== "DRAFT" && !canResubmit) {
+        return err(
+          stage === "PENDING_RESOLVE"
+            ? "Every item to resolve must be marked resolved before resubmitting."
+            : "This event has already been submitted for approval.",
+          409,
+        );
+      }
+      if (!allDeptRostersDone(shadow.rosterByDept, departments)) {
+        return err("Every department card must be complete (green) before submitting.", 409);
+      }
+      next = {
+        ...current,
+        stage: "PENDING_FIRST",
+        submitted: me,
+        firstApproval: undefined,
+        secondApproval: undefined,
+        history: [...current.history, { action: "SUBMITTED", by: me }],
+      };
+      audit = "Submitted for approval";
+      queue(withRole("FIRST_APPROVER"), user.id, {
+        kind: "APPROVAL_REQUEST",
+        title: `Approval requested: ${eventName}`,
+        body: `${user.fullName} submitted this event for approval. Please review it and provide the first approval.`,
+        approverStage: "FIRST_APPROVER",
+        ...link,
+      });
+      break;
+    }
+
+    case "accept":
+    case "reject": {
+      const turn =
+        stage === "PENDING_FIRST" ? "FIRST_APPROVER" : stage === "PARTIALLY_APPROVED" ? "SECOND_APPROVER" : null;
+      if (!turn) return err("This event isn't waiting for an approval.", 409);
+      if (role !== turn) {
+        return err(
+          turn === "FIRST_APPROVER"
+            ? "This event is waiting for the First Approver."
+            : "This event is waiting for the Second Approver.",
+          403,
+        );
+      }
+      const stageWord = turn === "FIRST_APPROVER" ? "first" : "second";
+
+      if (action === "accept") {
+        if (turn === "FIRST_APPROVER") {
+          next = {
+            ...current,
+            stage: "PARTIALLY_APPROVED",
+            firstApproval: me,
+            history: [...current.history, { action: "FIRST_APPROVED", by: me }],
+          };
+          audit = "First approval accepted — Partially Approved";
+          queue(withRole("SECOND_APPROVER"), user.id, {
+            kind: "APPROVAL_REQUEST",
+            title: `Second approval needed: ${eventName}`,
+            body: `${user.fullName} gave the first approval. Please review the event and provide the second approval.`,
+            approverStage: "SECOND_APPROVER",
+            ...link,
+          });
+          queue([current.submitted?.userId], user.id, {
+            kind: "APPROVAL_GRANTED",
+            title: `Partially approved: ${eventName}`,
+            body: `${user.fullName} gave the first approval. It's now with the Second Approver.`,
+            ...link,
+          });
+        } else {
+          next = {
+            ...current,
+            stage: "FULLY_APPROVED",
+            secondApproval: me,
+            history: [...current.history, { action: "SECOND_APPROVED", by: me }],
+          };
+          audit = "Second approval accepted — Fully Approved";
+          queue([current.submitted?.userId, current.firstApproval?.userId], user.id, {
+            kind: "APPROVAL_GRANTED",
+            title: `Fully approved: ${eventName}`,
+            body: `${user.fullName} gave the second approval. The event is fully approved and locked.`,
+            ...link,
+          });
+        }
+        break;
+      }
+
+      // Reject
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!reason) return err("Please give a reason.", 400);
+      if (reason.length > 2000) return err("Reason is too long (2000 characters max).", 400);
+      const keys = Array.isArray(body.itemKeys)
+        ? Array.from(new Set(body.itemKeys.filter((k): k is string => typeof k === "string")))
+        : [];
+      if (keys.length === 0) return err("Tick at least one item to resolve.", 400);
+      const options = new Map(resolveItemOptions(departments).map((o) => [o.key, o]));
+      const items: ResolveItem[] = [];
+      for (const k of keys) {
+        const opt = options.get(k);
+        if (!opt) return err(`Unknown item "${k}".`, 400);
+        items.push({ ...opt });
+      }
+      // Keep modal order.
+      const order = Array.from(options.keys());
+      items.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+
+      next = {
+        ...current,
+        stage: "PENDING_RESOLVE",
+        rejection: {
+          stage: turn === "FIRST_APPROVER" ? "FIRST" : "SECOND",
+          reason,
+          items,
+          by: me,
+        },
+        history: [
+          ...current.history,
+          { action: "REJECTED", by: me, note: `${reason} — items: ${items.map((i) => i.label).join(", ")}` },
+        ],
+      };
+      audit = `Approval request rejected at ${stageWord} approval — Pending Resolve (${items.map((i) => i.label).join(", ")})`;
+
+      const byDept = new Map<string, ResolveItem[]>();
+      for (const i of items) byDept.set(i.department, [...(byDept.get(i.department) ?? []), i]);
+      for (const [dept, list] of byDept) {
+        const magnet = list.some((i) => i.key === "booking" || i.key === "client");
+        queue(adminsOf(dept), user.id, {
+          kind: "APPROVAL_DENIED",
+          title: `Items to resolve: ${eventName}`,
+          body:
+            `${user.fullName} rejected the ${stageWord} approval. ${dept} to resolve: ${list.map((i) => i.label).join(", ")}.` +
+            (magnet ? " Booking details / Client & Contact are fixed in Magnet." : "") +
+            " Mark each item resolved on the event page when done.",
+          denialReason: reason,
+          ...link,
+        });
+      }
+      queue([current.submitted?.userId], user.id, {
+        kind: "APPROVAL_DENIED",
+        title: `Approval request rejected: ${eventName}`,
+        body: `${user.fullName} rejected the ${stageWord} approval. Items to resolve: ${items.map((i) => i.label).join(", ")}.`,
+        denialReason: reason,
+        ...link,
+      });
+      break;
+    }
+
+    case "resolve": {
+      if (stage !== "PENDING_RESOLVE" || !current.rejection) {
+        return err("This event has no items to resolve.", 409);
+      }
+      const key = typeof body.itemKey === "string" ? body.itemKey : "";
+      const item = current.rejection.items.find((i) => i.key === key);
+      if (!item) return err("Unknown item.", 400);
+      if (item.resolved) return err("That item is already resolved.", 409);
+      if (!canWriteDepartment(user, item.department)) {
+        return err(`Only ${item.department} Admins can resolve "${item.label}".`, 403);
+      }
+      const items = current.rejection.items.map((i) => (i.key === key ? { ...i, resolved: me } : i));
+      next = {
+        ...current,
+        rejection: { ...current.rejection, items },
+        history: [...current.history, { action: "ITEM_RESOLVED", by: me, note: item.label }],
+      };
+      audit = `Resolved "${item.label}"`;
+      if (items.every((i) => i.resolved)) {
+        queue([current.submitted?.userId, ...adminsOf(SALES_DEPARTMENT)], user.id, {
+          kind: "EVENT_UPDATED",
+          title: `Ready to resubmit: ${eventName}`,
+          body: "Every item the approver sent back has been resolved. Submit the event for approval again.",
+          ...link,
+        });
+      }
+      break;
+    }
+
+    case "revoke": {
+      if (role !== "FIRST_APPROVER" && role !== "SECOND_APPROVER") {
+        return err("Only approvers can revoke an approval.", 403);
+      }
+      if (stage !== "FULLY_APPROVED") return err("Only a fully approved event can be revoked.", 409);
+      next = {
+        ...current,
+        stage: "DRAFT",
+        history: [...current.history, { action: "REVOKED", by: me }],
+      };
+      audit = "Approval revoked — event unlocked";
+      queue([current.submitted?.userId], user.id, {
+        kind: "EVENT_UPDATED",
+        title: `Approval revoked: ${eventName}`,
+        body: `${user.fullName} revoked the approval. The event is unlocked for editing and must be submitted again.`,
+        ...link,
+      });
+      break;
+    }
+  }
+
+  const updated = await setApprovalWorkflow(eventKey, next!);
+  for (const send of outbox) await send();
   await logAudit({
-    kind: "STATUS_CHANGED",
+    kind: action === "reject" ? "APPROVAL_DENIED" : action === "accept" ? "APPROVAL_GRANTED" : "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,
-    details: `Event ${body.approved ? "approved (locked)" : "approval revoked (unlocked)"} by Manager`,
+    details: audit!,
   });
-  return NextResponse.json({ ok: true, approved: body.approved, eventKey });
+  return NextResponse.json({ ok: true, workflow: updated.approvalWorkflow, eventKey });
 }

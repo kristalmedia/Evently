@@ -193,4 +193,27 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
       UPDATE departments SET builtin = FALSE;
     `,
   },
+  {
+    // MANAGER was replaced by FIRST_APPROVER + SECOND_APPROVER: existing
+    // Managers become First Approvers and the MANAGER role row is removed
+    // (the startup invariants add the two approver roles). In-app
+    // notifications are now persisted (two-stage approval workflow).
+    id: 5,
+    sql: `
+      UPDATE users
+         SET role = 'FIRST_APPROVER',
+             data = jsonb_set(data, '{role}', '"FIRST_APPROVER"'::jsonb),
+             updated_at = now()
+       WHERE role = 'MANAGER';
+      DELETE FROM roles WHERE name = 'MANAGER';
+
+      CREATE TABLE notifications (
+        id                 TEXT PRIMARY KEY,
+        recipient_user_id  TEXT NOT NULL,
+        data               JSONB NOT NULL,
+        created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX notifications_recipient ON notifications (recipient_user_id, created_at DESC);
+    `,
+  },
 ];

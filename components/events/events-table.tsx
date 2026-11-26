@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpDown, Eye, MapPin, Pencil, Search } from "lucide-react";
+import { ArrowUpDown, Eye, MapPin, Pencil, Search, ShieldCheck } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { ApprovalButton } from "@/components/events/approval-button";
 import { OnAirPill } from "@/components/shared/broadcast-marks";
 import { EVENT_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/utils";
@@ -43,13 +42,13 @@ type StatusFilter = EventStatus | "ALL";
 export function EventsTable({
   rows,
   canEdit,
-  canApprove,
+  approverRole = null,
 }: {
   rows: EventListRow[];
   /** Admin / Super Admin: show Edit buttons. */
   canEdit: boolean;
-  /** Manager: show Review & Approve / Revoke Approval instead of Edit. */
-  canApprove: boolean;
+  /** First / Second Approver: show "Review" on events waiting for them. */
+  approverRole?: "FIRST_APPROVER" | "SECOND_APPROVER" | null;
 }) {
   const [q, setQ] = useState("");
   // Default: show every (non-past) row. Users typically want to see
@@ -304,13 +303,14 @@ export function EventsTable({
                           </Link>
                         </Button>
                       )}
-                      {canApprove && (
-                        <ApprovalButton
-                          bookingId={row.id}
-                          approved={row.status === "APPROVED"}
-                          eventName={row.eventName || row.title}
-                          variant="table"
-                        />
+                      {((approverRole === "FIRST_APPROVER" && row.status === "PENDING_FIRST_APPROVAL") ||
+                        (approverRole === "SECOND_APPROVER" && row.status === "PARTIALLY_APPROVED")) && (
+                        <Button asChild variant="accent" size="sm" className="gap-1">
+                          <Link href={`/events/${row.id}`}>
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Review
+                          </Link>
+                        </Button>
                       )}
                       <Button
                         variant="ghost"

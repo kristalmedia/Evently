@@ -42,6 +42,11 @@ export const EVENT_STATUSES: { value: EventStatus; label: string; tone: string }
   // in the taxonomy so any stale record surfaces with a sensible label.
   { value: "FINANCIAL_REVIEW", label: "Financial Review (legacy)", tone: "amber" },
   { value: "PUBLISHED", label: "Confirmed Event", tone: "emerald" },
+  // Two-stage approval workflow (lib/approval.ts).
+  { value: "PENDING_FIRST_APPROVAL", label: "Pending Approval", tone: "amber" },
+  { value: "PARTIALLY_APPROVED", label: "Partially Approved", tone: "amber" },
+  { value: "FULLY_APPROVED", label: "Fully Approved", tone: "emerald" },
+  { value: "PENDING_RESOLVE", label: "Pending Resolve", tone: "rose" },
   { value: "UPCOMING", label: "Upcoming", tone: "signal" },
   { value: "ONGOING", label: "Ongoing", tone: "onair" },
   { value: "COMPLETED", label: "Completed", tone: "emerald" },

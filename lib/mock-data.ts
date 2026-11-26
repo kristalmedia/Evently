@@ -30,8 +30,8 @@ export const SEED_USERS: User[] = [
   u({ id: "u_it05", fullName: "System Administrator", email: "admin@kristal.media", department: "IT", role: "SUPER_ADMIN" }),
 
   // ─── General Manager — Event Administrator / Sign-Off Authority ──────────
-  u({ id: "u_gm01", fullName: "Jenny Malai Ali", email: "jenny.malaiali@kristal.media", department: "General Manager", jobTitle: "General Manager", role: "MANAGER" }),
-  u({ id: "u_gm02", fullName: "Mas-Sunarita Mohd Shariff", email: "tina.shariff@kristal.media", department: "General Manager", jobTitle: "Assistant General Manager", role: "MANAGER" }),
+  u({ id: "u_gm01", fullName: "Jenny Malai Ali", email: "jenny.malaiali@kristal.media", department: "General Manager", jobTitle: "General Manager", role: "FIRST_APPROVER" }),
+  u({ id: "u_gm02", fullName: "Mas-Sunarita Mohd Shariff", email: "tina.shariff@kristal.media", department: "General Manager", jobTitle: "Assistant General Manager", role: "FIRST_APPROVER" }),
 
   // ─── Sales — Can create events & view budgets ────────────────────────────
   u({ id: "u_s01", fullName: "Wafi Sufri", email: "wafi.sufri@kristal.media", department: "Sales", role: "SALES_ADMIN" }),

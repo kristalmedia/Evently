@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
-import { isEventLocked } from "./shadow-events";
+import { isWritableForApproval } from "./shadow-events";
+import type { WriteScope } from "./approval";
 import { resolveEventKey } from "./event-key";
 
-/** 423 response when the event is Manager-approved (locked for every role,
- *  Super Admin included). Returns null when writes are allowed. */
-export function lockedResponse(eventKey: string): NextResponse | null {
-  if (!isEventLocked(eventKey)) return null;
+/** 423 response when the approval workflow doesn't allow this write:
+ *  the event is submitted / partially / fully approved (locked for every
+ *  role, Super Admin included), or it is Pending Resolve and this part
+ *  isn't one of the items to resolve. Returns null when writes are allowed. */
+export function lockedResponse(
+  eventKey: string,
+  scope: WriteScope = { kind: "other" },
+): NextResponse | null {
+  if (isWritableForApproval(eventKey, scope)) return null;
   return NextResponse.json(
-    { error: "This event is approved and locked. A Manager must revoke approval before anything can be changed." },
+    { error: "This event is locked by the approval workflow. Only items an approver sent back for resolving can be changed." },
     { status: 423 },
   );
 }

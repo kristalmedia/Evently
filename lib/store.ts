@@ -21,9 +21,9 @@ import { query } from "./db";
  * Postgres FIRST and only then applied to the cache, so the cache can never
  * hold something the database doesn't.
  *
- * The legacy EventConcept events / venues / categories and the (disabled)
- * notifications remain static in-process data — nothing writes them any
- * more (KOTG bookings come from the Sheet; notifications are switched off).
+ * In-app notifications live in PostgreSQL too (table notifications), with
+ * the same write-through cache. The legacy EventConcept events / venues /
+ * categories remain static in-process data.
  */
 type Store = {
   events: Map<string, EventConcept>;
@@ -47,8 +47,6 @@ function seed(): Store {
 
 export const store: Store = g.__kristal_store ?? (g.__kristal_store = seed());
 
-// Notifications are disabled pending the notification-settings rebuild.
-store.notifications.clear();
 
 // ─── Users (PostgreSQL) ────────────────────────────────────────────────────
 
@@ -252,7 +250,26 @@ export function getCategories() {
   return Array.from(store.categories.values());
 }
 
-// ─── Notifications ─────────────────────────────────────────────────────────
+// ─── Notifications (PostgreSQL table notifications) ───────────────────────
+
+/** Load every notification into the read cache (lib/db-init.ts). */
+export async function loadNotificationsFromDb(): Promise<void> {
+  const rows = await query<{ data: Notification }>("SELECT data FROM notifications");
+  store.notifications.clear();
+  for (const r of rows) store.notifications.set(r.data.id, r.data);
+}
+
+async function saveNotification(n: Notification): Promise<Notification> {
+  await query(
+    `INSERT INTO notifications (id, recipient_user_id, data, created_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`,
+    [n.id, n.recipientUserId, JSON.stringify(n), n.createdAt],
+  );
+  store.notifications.set(n.id, n);
+  return n;
+}
+
 export function getNotifications(userId: string) {
   return Array.from(store.notifications.values())
     .filter((n) => n.recipientUserId === userId)
@@ -263,39 +280,37 @@ export function getUnreadCount(userId: string) {
   return getNotifications(userId).filter((n) => !n.readAt).length;
 }
 
-export function pushNotification(n: Omit<Notification, "id" | "createdAt">) {
-  const id = makeId("ntf");
-  const rec: Notification = { ...n, id, createdAt: new Date().toISOString() };
-  store.notifications.set(id, rec);
-  return rec;
+export async function pushNotification(n: Omit<Notification, "id" | "createdAt">) {
+  return saveNotification({ ...n, id: makeId("ntf"), createdAt: new Date().toISOString() });
 }
 
-export function markNotificationRead(id: string) {
+export async function markNotificationRead(id: string) {
   const n = store.notifications.get(id);
   if (!n) return null;
-  const updated: Notification = { ...n, readAt: new Date().toISOString() };
-  store.notifications.set(id, updated);
-  return updated;
+  return saveNotification({ ...n, readAt: new Date().toISOString() });
+}
+
+/** Mark every unread notification of one user as read (Notifications page). */
+export async function markAllNotificationsRead(userId: string): Promise<number> {
+  const unread = getNotifications(userId).filter((n) => !n.readAt);
+  const now = new Date().toISOString();
+  for (const n of unread) await saveNotification({ ...n, readAt: now });
+  return unread.length;
+}
+
+export async function markNotificationToastShown(id: string, userId: string) {
+  const n = store.notifications.get(id);
+  if (!n || n.recipientUserId !== userId) return null;
+  return saveNotification({ ...n, toastShown: true });
 }
 
 /**
  * Broadcast a notification to every active user in the system.
- * Wired to the event-created / event-published lifecycle (spec §4A).
  */
-export function broadcastNotification(input: Omit<Notification, "id" | "createdAt" | "recipientUserId">) {
-  const now = new Date().toISOString();
+export async function broadcastNotification(input: Omit<Notification, "id" | "createdAt" | "recipientUserId">) {
   const active = getAllUsers().filter((u) => u.status === "active");
   const created: Notification[] = [];
-  for (const u of active) {
-    const rec: Notification = {
-      ...input,
-      id: makeId("ntf"),
-      createdAt: now,
-      recipientUserId: u.id,
-    };
-    store.notifications.set(rec.id, rec);
-    created.push(rec);
-  }
+  for (const u of active) created.push(await pushNotificationTo(u.id, input));
   return created;
 }
 
@@ -351,27 +366,23 @@ export async function getAuditEntries(limit = 500): Promise<AuditEntry[]> {
 }
 
 // ─── Notification action mark ──────────────────────────────────────────────
-export function markNotificationActed(id: string) {
+export async function markNotificationActed(id: string) {
   const n = store.notifications.get(id);
   if (!n) return null;
-  const updated = { ...n, actedOn: true, readAt: n.readAt ?? new Date().toISOString() };
-  store.notifications.set(id, updated);
-  return updated;
+  return saveNotification({ ...n, actedOn: true, readAt: n.readAt ?? new Date().toISOString() });
 }
 
 /** Send a notification to a specific user (unlike broadcast which fans out). */
-export function pushNotificationTo(
+export async function pushNotificationTo(
   recipientUserId: string,
   input: Omit<Notification, "id" | "createdAt" | "recipientUserId">
 ) {
-  const rec: Notification = {
+  return saveNotification({
     ...input,
     id: makeId("ntf"),
     createdAt: new Date().toISOString(),
     recipientUserId,
-  };
-  store.notifications.set(rec.id, rec);
-  return rec;
+  });
 }
 
 /**

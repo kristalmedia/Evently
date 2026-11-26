@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
+import { isEventLocked, isWritableForApproval } from "@/lib/shadow-events";
 import {
   canEditInventoryDept,
   canViewAnyInventoryDept,
@@ -78,8 +79,9 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  *   }
  * Items the caller can't edit (other departments) are dropped, and a
  * department's tick box can only be changed by someone who can edit that
- * department. Locked (approved)
- * events reject every write.
+ * department. The approval workflow locks every write while the event is
+ * submitted / approved, and while Pending Resolve allows only the
+ * departments whose inventory an approver sent back.
  */
 export async function PUT(
   req: Request,
@@ -93,8 +95,13 @@ export async function PUT(
   const resolved = await eventKeyOrError(bookingId);
   if (resolved.error) return resolved.error;
   const eventKey = resolved.eventKey;
-  const locked = lockedResponse(eventKey);
-  if (locked) return locked;
+  // Fully locked (submitted / approved) → 423. While Pending Resolve only
+  // the departments whose inventory was sent back can write (checked per
+  // item below).
+  if (isEventLocked(eventKey)) return lockedResponse(eventKey)!;
+  const deptWritable = (dept: string) =>
+    canEditInventoryDept(user, dept) &&
+    isWritableForApproval(eventKey, { kind: "inventory", dept });
 
   const body = (await req.json().catch(() => ({}))) as {
     applyAllDatesByDept?: unknown;
@@ -109,7 +116,7 @@ export async function PUT(
     if (!raw || typeof raw !== "object") return out;
     for (const [itemId, tick] of Object.entries(raw as Record<string, unknown>)) {
       const item = getCatalogItem(itemId);
-      if (!isTick(tick) || !item || !canEditInventoryDept(user, item.dept)) {
+      if (!isTick(tick) || !item || !deptWritable(item.dept)) {
         rejected.push(itemId);
         continue;
       }
@@ -133,7 +140,7 @@ export async function PUT(
   const applyAllDatesByDept: Record<string, boolean> = {};
   if (body.applyAllDatesByDept && typeof body.applyAllDatesByDept === "object") {
     for (const [dept, value] of Object.entries(body.applyAllDatesByDept as Record<string, unknown>)) {
-      if (typeof value !== "boolean" || !canEditInventoryDept(user, dept)) continue;
+      if (typeof value !== "boolean" || !deptWritable(dept)) continue;
       applyAllDatesByDept[dept] = value;
     }
   }

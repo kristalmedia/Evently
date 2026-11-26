@@ -3,7 +3,7 @@ import type { Permission, Role, User } from "./types";
 /**
  * Evently access rules (Nov 2026 rewrite).
  *
- * Exactly four roles carry rules. Each user has ONE role (User.role) and
+ * Exactly five roles carry rules. Each user has ONE role (User.role) and
  * ONE department (User.department):
  *
  *   VIEWER       Read-only everywhere. Sees Users / Organization read-only,
@@ -14,11 +14,16 @@ import type { Permission, Role, User } from "./types";
  *                inventory section (event page + Inventory page). Sees the
  *                Edit buttons on the Event listing. No Settings; Users and
  *                Organization are read-only.
- *   MANAGER      Read-only like VIEWER, plus approves events
- *                ("Review & Approve" / "Revoke Approval"). An approved event
- *                is locked for EVERY role, Super Admin included.
+ *   FIRST_APPROVER   Read-only like VIEWER, plus the first approval stage
+ *   SECOND_APPROVER  and the second approval stage (lib/approval.ts). These
+ *                    replace the old MANAGER role (legacy MANAGER users are
+ *                    evaluated as FIRST_APPROVER). A submitted / approved
+ *                    event is locked for EVERY role, Super Admin included.
  *   SUPER_ADMIN  Everything: Settings, manage Users + Organization, edit
  *                every department's forms.
+ *
+ * Submitting an event for approval: Super Admin, or an Admin of the Sales
+ * department (canSubmitForApproval).
  *
  * Any other role id (legacy SALES_ADMIN etc., or a role IT added on the
  * Organization page that has no rules yet) behaves as VIEWER.
@@ -27,7 +32,12 @@ import type { Permission, Role, User } from "./types";
  * components import it.
  */
 
-export type RuleRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "VIEWER";
+export type RuleRole =
+  | "SUPER_ADMIN"
+  | "ADMIN"
+  | "FIRST_APPROVER"
+  | "SECOND_APPROVER"
+  | "VIEWER";
 
 const READ_BASE: Permission[] = [
   "dashboard.view",
@@ -42,7 +52,8 @@ const READ_BASE: Permission[] = [
 
 const ROLE_PERMISSIONS: Record<Exclude<RuleRole, "SUPER_ADMIN">, Permission[]> = {
   VIEWER: [...READ_BASE],
-  MANAGER: [...READ_BASE, "budget.view", "events.approve"],
+  FIRST_APPROVER: [...READ_BASE, "budget.view", "events.approve"],
+  SECOND_APPROVER: [...READ_BASE, "budget.view", "events.approve"],
   ADMIN: [
     ...READ_BASE,
     "budget.view",
@@ -52,8 +63,8 @@ const ROLE_PERMISSIONS: Record<Exclude<RuleRole, "SUPER_ADMIN">, Permission[]> =
   ],
 };
 
-/** Permissions Super Admin does NOT get through the bypass. Approval is a
- *  Manager-only action per the rules; sign-off is reserved for the three
+/** Permissions Super Admin does NOT get through the bypass. Approval is an
+ *  approver-only action per the rules; sign-off is reserved for the three
  *  named approvers (legacy EventConcept flow). */
 const SUPER_ADMIN_EXCLUDED: ReadonlySet<Permission> = new Set<Permission>([
   "events.signoff",
@@ -64,7 +75,17 @@ const SUPER_ADMIN_EXCLUDED: ReadonlySet<Permission> = new Set<Permission>([
 export function ruleRoleOf(user: User | null | undefined): RuleRole | null {
   if (!user || user.status === "disabled") return null;
   const r = user.role as string;
-  if (r === "SUPER_ADMIN" || r === "ADMIN" || r === "MANAGER" || r === "VIEWER") return r;
+  if (
+    r === "SUPER_ADMIN" ||
+    r === "ADMIN" ||
+    r === "FIRST_APPROVER" ||
+    r === "SECOND_APPROVER" ||
+    r === "VIEWER"
+  ) {
+    return r;
+  }
+  // The MANAGER role was replaced by the two approver roles.
+  if (r === "MANAGER") return "FIRST_APPROVER";
   return "VIEWER";
 }
 
@@ -80,8 +101,11 @@ export function isSuperAdmin(user: User | null | undefined): boolean {
 export function isAdmin(user: User | null | undefined): boolean {
   return ruleRoleOf(user) === "ADMIN";
 }
-export function isManager(user: User | null | undefined): boolean {
-  return ruleRoleOf(user) === "MANAGER";
+export function isFirstApprover(user: User | null | undefined): boolean {
+  return ruleRoleOf(user) === "FIRST_APPROVER";
+}
+export function isSecondApprover(user: User | null | undefined): boolean {
+  return ruleRoleOf(user) === "SECOND_APPROVER";
 }
 
 export function can(user: User | null | undefined, perm: Permission): boolean {
@@ -102,16 +126,23 @@ export function canEditEvent(user: User | null | undefined): boolean {
   return can(user, "events.edit");
 }
 
-/** Sees "Review & Approve" / "Revoke Approval" + "Submit Approval". */
+/** Holds either approver role. */
 export function canApproveEvent(user: User | null | undefined): boolean {
   return can(user, "events.approve");
+}
+
+/** "Submit for approval": Super Admin, or an Admin of the Sales department. */
+export function canSubmitForApproval(user: User | null | undefined): boolean {
+  const rr = ruleRoleOf(user);
+  if (rr === "SUPER_ADMIN") return true;
+  return rr === "ADMIN" && user!.department === "Sales";
 }
 
 // ─── Department scoping ────────────────────────────────────────────────────
 
 /** Can this user SEE department X's forms (roster card, inventory section)?
- *  Admins are scoped to their own department; Super Admin, Manager and
- *  Viewer see every department (Manager/Viewer read-only). */
+ *  Admins are scoped to their own department; Super Admin, the approvers
+ *  and Viewer see every department (approvers/Viewer read-only). */
 export function canSeeDepartment(user: User | null | undefined, dept: string): boolean {
   const rr = ruleRoleOf(user);
   if (!rr) return false;
@@ -165,7 +196,9 @@ export function approverRoleForUser(user: User | null | undefined): ApproverRole
 export const ROLE_LABEL: Record<string, string> = {
   SUPER_ADMIN: "Super Admin",
   ADMIN: "Admin",
-  MANAGER: "Manager",
+  FIRST_APPROVER: "First Approver",
+  SECOND_APPROVER: "Second Approver",
+  MANAGER: "Manager (legacy)",
   VIEWER: "Viewer",
   SALES_ADMIN: "Sales Admin",
   CCM_ADMIN: "CCM Admin",

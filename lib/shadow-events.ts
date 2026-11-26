@@ -8,6 +8,12 @@ import type {
   ShadowEventRecord,
 } from "./shadow-events-types";
 import { query } from "./db";
+import {
+  isFullyLocked,
+  isWritableUnderApproval,
+  type EventApprovalWorkflow,
+  type WriteScope,
+} from "./approval";
 import { orderedDepartmentNames } from "./org-store";
 
 /**
@@ -39,7 +45,24 @@ const LEGACY_ROSTER_KEY: Record<string, string> = {
   HR: "HR",
 };
 
-function migrateRecord(rec: ShadowEventRecord): ShadowEventRecord {
+function migrateRecord(input: ShadowEventRecord): ShadowEventRecord {
+  let rec = input;
+  // Legacy single-step Manager approval → two-stage workflow.
+  if (!rec.approvalWorkflow && rec.approval?.approved) {
+    const actor = {
+      userId: rec.approval.updatedByUserId,
+      name: rec.approval.updatedByName,
+      at: rec.approval.updatedAt,
+    };
+    rec = {
+      ...rec,
+      approvalWorkflow: {
+        stage: "FULLY_APPROVED",
+        secondApproval: actor,
+        history: [{ action: "SECOND_APPROVED", by: actor, note: "Approved under the old single-step Manager approval" }],
+      },
+    };
+  }
   const keys = Object.keys(rec.rosterByDept ?? {});
   if (!keys.some((k) => k in LEGACY_ROSTER_KEY && LEGACY_ROSTER_KEY[k] !== k)) return rec;
   const next: ShadowEventRecord["rosterByDept"] = {};
@@ -71,7 +94,7 @@ async function saveRecord(rec: ShadowEventRecord): Promise<ShadowEventRecord> {
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (event_key) DO UPDATE SET evently_status = EXCLUDED.evently_status,
        approved = EXCLUDED.approved, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
-    [rec.eventKey, rec.eventlyStatus, rec.approval?.approved === true, JSON.stringify(rec), rec.createdAt, rec.updatedAt],
+    [rec.eventKey, rec.eventlyStatus, rec.approvalWorkflow?.stage === "FULLY_APPROVED", JSON.stringify(rec), rec.createdAt, rec.updatedAt],
   );
   store().set(rec.eventKey, rec);
   return rec;
@@ -94,26 +117,25 @@ export async function renameRosterDepartment(oldName: string, newName: string): 
   }
 }
 
-/** Set / clear the Manager approval lock on one booking. */
-export async function setEventApproval(
+/** Replace the event's approval workflow (lib/approval.ts). The caller
+ *  (app/api/kotg/[bookingId]/approval) owns the transition rules. */
+export async function setApprovalWorkflow(
   eventKey: string,
-  approved: boolean,
-  actor: { id: string; fullName: string },
+  workflow: EventApprovalWorkflow,
 ): Promise<ShadowEventRecord> {
-  return updateShadowEvent(eventKey, {
-    approval: {
-      approved,
-      updatedAt: new Date().toISOString(),
-      updatedByUserId: actor.id,
-      updatedByName: actor.fullName,
-    },
-  });
+  return updateShadowEvent(eventKey, { approvalWorkflow: workflow });
 }
 
-/** True when the booking is Manager-approved and therefore read-only for
- *  everyone. Every write endpoint checks this. */
+/** True when nothing on the event may be changed: submitted, partially or
+ *  fully approved. (PENDING_RESOLVE unlocks individual parts — see
+ *  isWritableForApproval.) */
 export function isEventLocked(eventKey: string): boolean {
-  return store().get(eventKey)?.approval?.approved === true;
+  return isFullyLocked(store().get(eventKey)?.approvalWorkflow);
+}
+
+/** May this part of the event be written under the current approval stage? */
+export function isWritableForApproval(eventKey: string, scope: WriteScope): boolean {
+  return isWritableUnderApproval(store().get(eventKey)?.approvalWorkflow, scope);
 }
 
 function makeId(prefix: string): string {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { getNotifications, store } from "@/lib/store";
+import { getNotifications, markNotificationToastShown } from "@/lib/store";
 
 /**
  * Returns pending real-time toasts for the current user.
@@ -34,10 +34,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { ids?: string[] };
   const ids = Array.isArray(body.ids) ? body.ids : [];
   for (const id of ids) {
-    const n = store.notifications.get(id);
-    if (n && n.recipientUserId === session.user.id) {
-      store.notifications.set(id, { ...n, toastShown: true });
-    }
+    if (typeof id === "string") await markNotificationToastShown(id, session.user.id);
   }
   return NextResponse.json({ ok: true, count: ids.length });
 }

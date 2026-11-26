@@ -1,3 +1,4 @@
+import type { EventApprovalWorkflow } from "./approval";
 import type {
   ProgramFlowStep,
   RosterSlot,
@@ -113,9 +114,8 @@ export interface DeptRoster {
  *  lib/shadow-events.ts. Department renames cascade to these keys. */
 export type ShadowDeptKey = string;
 
-/** Manager approval lock. While `approved` is true every input and
- *  write endpoint on the event is locked for every role (Super Admin
- *  included) until a Manager revokes it. */
+/** LEGACY single-step Manager approval lock (before the two-stage
+ *  workflow). Read only to migrate: approved → FULLY_APPROVED. */
 export interface EventApproval {
   approved: boolean;
   updatedAt: string;
@@ -190,8 +190,10 @@ export interface ShadowEventRecord {
    *  Does NOT change the event's own dates on the Sheet or anywhere
    *  else in the app. Edit gated by canEditAnyInventoryDept. */
   inventoryDates?: InventoryDateRange;
-  /** Manager approval lock — see EventApproval. */
+  /** Legacy Manager approval lock — migrated into approvalWorkflow. */
   approval?: EventApproval;
+  /** Two-stage approval workflow (lib/approval.ts). Absent = DRAFT. */
+  approvalWorkflow?: EventApprovalWorkflow;
   createdAt: string;
   updatedAt: string;
 }

@@ -9,7 +9,7 @@ import type { CatalogItem, EventInventoryRecord } from "./inventory-types";
 import { LEGACY_INVENTORY_DEPT } from "./inventory-types";
 import type { ShadowEventRecord } from "./shadow-events-types";
 import { ensureOrgInvariants, loadOrgFromDb } from "./org-store";
-import { loadUsersFromDb } from "./store";
+import { loadNotificationsFromDb, loadUsersFromDb } from "./store";
 import { loadInventoryFromDb, seedInventoryIfEmpty } from "./inventory-store";
 import { loadEventRecordsFromDb } from "./shadow-events";
 
@@ -79,7 +79,7 @@ async function init(): Promise<void> {
   await runMigrations();
   await importOrSeed();
 
-  await Promise.all([loadUsersFromDb(), loadOrgFromDb(), loadInventoryFromDb(), loadEventRecordsFromDb()]);
+  await Promise.all([loadUsersFromDb(), loadOrgFromDb(), loadInventoryFromDb(), loadEventRecordsFromDb(), loadNotificationsFromDb()]);
 }
 
 // ─── First-run import / seed ───────────────────────────────────────────────

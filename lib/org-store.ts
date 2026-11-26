@@ -6,7 +6,8 @@
  * department NAME. Renames cascade (see app/api/org/departments/[id]).
  *
  * Roles: the permission rules (lib/permissions.ts) are defined for exactly
- * four stable role ids — SUPER_ADMIN, ADMIN, MANAGER, VIEWER. Those four
+ * five stable role ids — SUPER_ADMIN, ADMIN, FIRST_APPROVER, SECOND_APPROVER,
+ * VIEWER (MANAGER was replaced by the two approvers, Nov 2026). Those five
  * are built-in (can't be deleted; label can be renamed). Any other role
  * IT adds here is a label only and is treated as VIEWER by the rules
  * until rules for it exist.
@@ -30,13 +31,20 @@ const SEED_DEPARTMENTS = [
 
 
 /** Stable ids the permission rules are written against. */
-export const RULE_ROLES = ["SUPER_ADMIN", "ADMIN", "MANAGER", "VIEWER"] as const;
+export const RULE_ROLES = [
+  "SUPER_ADMIN",
+  "ADMIN",
+  "FIRST_APPROVER",
+  "SECOND_APPROVER",
+  "VIEWER",
+] as const;
 export type RuleRole = (typeof RULE_ROLES)[number];
 
 const RULE_ROLE_LABEL: Record<RuleRole, string> = {
   SUPER_ADMIN: "Super Admin",
   ADMIN: "Admin",
-  MANAGER: "Manager",
+  FIRST_APPROVER: "First Approver",
+  SECOND_APPROVER: "Second Approver",
   VIEWER: "Viewer",
 };
 
@@ -55,7 +63,7 @@ export interface RoleRecord {
   /** Display label ("Role Name" on the Organization page). */
   label: string;
   createdAt: string;
-  /** The four rule roles — can't be deleted (label may be renamed). */
+  /** The rule roles — can't be deleted (label may be renamed). */
   builtin?: boolean;
 }
 
@@ -94,7 +102,7 @@ export async function loadOrgFromDb(): Promise<void> {
 }
 
 /** Database-level invariants, run at start-up (lib/db-init.ts): seed the
- *  default departments on an empty table and make sure the four rule roles
+ *  default departments on an empty table and make sure the rule roles
  *  exist and are built-in. Other rows are left as IT set them. */
 export async function ensureOrgInvariants(): Promise<void> {
   const [{ n }] = await query<{ n: string }>("SELECT count(*)::text AS n FROM departments");

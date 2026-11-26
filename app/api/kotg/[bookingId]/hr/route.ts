@@ -12,6 +12,7 @@ import type {
   OvertimeLine,
 } from "@/lib/shadow-events-types";
 import { logAudit } from "@/lib/store";
+import { unresolvedItems } from "@/lib/approval";
 
 /** Departments whose staff are eligible for overtime. Matched
  *  case-sensitively against User.department (values in lib/types.ts). */
@@ -44,7 +45,7 @@ export async function PUT(
   const resolved = await eventKeyOrError(bookingId);
   if (resolved.error) return resolved.error;
   const eventKey = resolved.eventKey;
-  const locked = lockedResponse(eventKey);
+  const locked = lockedResponse(eventKey, { kind: "budget" });
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
@@ -59,8 +60,9 @@ export async function PUT(
   // canEditHrOvertime is broader and includes Finance Lead during
   // FINANCE_UNLOCKED so Putri can adjust the OT amounts. A viewer must
   // hold at least one of them to reach this endpoint.
-  const canMealOrComplete = canEditHr(user, shadow.eventlyStatus);
-  const canOt = canEditHrOvertime(user, shadow.eventlyStatus);
+  const budgetResolve = unresolvedItems(shadow.approvalWorkflow).some((i) => i.key === "budget");
+  const canMealOrComplete = canEditHr(user, shadow.eventlyStatus, budgetResolve);
+  const canOt = canEditHrOvertime(user, shadow.eventlyStatus, budgetResolve);
   if (!canMealOrComplete && !canOt) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

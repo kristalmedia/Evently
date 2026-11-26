@@ -19,8 +19,8 @@ import { rosterDepartmentNames } from "./shadow-events";
  *   - Authority Approval + Optional Games are owned by the "Sales"
  *     department.
  *
- * None of these check the Manager approval lock — callers combine them
- * with isEventLocked(bookingId) (API) / the page's `locked` flag (UI).
+ * None of these check the approval lock — callers combine them with
+ * lockedResponse / isWritableForApproval (API) or lib/approval.ts (UI).
  */
 
 /** Department names that own the non-roster event blocks. These must match
@@ -54,13 +54,17 @@ export function canEditConfirmedRoster(user: User | null | undefined): boolean {
 }
 
 /** HR block (meal ticks): HR-department Admins once the workflow reaches
- *  HR_UNLOCKED, until PUBLISHED. Super Admin any time. */
+ *  HR_UNLOCKED, until PUBLISHED — or at any stage while an approver has
+ *  sent "Budget Summary" back to resolve (`budgetResolve`). Super Admin
+ *  any time. */
 export function canEditHr(
   user: User | null | undefined,
   eventlyStatus: ShadowEventEventlyStatus,
+  budgetResolve = false,
 ): boolean {
   if (isSuperAdmin(user)) return true;
   if (!canWriteDepartment(user, OWNER_DEPARTMENT.HR)) return false;
+  if (budgetResolve) return true;
   return eventlyStatus === "HR_UNLOCKED" || eventlyStatus === "FINANCE_UNLOCKED";
 }
 
@@ -68,8 +72,9 @@ export function canEditHr(
 export function canEditHrOvertime(
   user: User | null | undefined,
   eventlyStatus: ShadowEventEventlyStatus,
+  budgetResolve = false,
 ): boolean {
-  return canEditHr(user, eventlyStatus);
+  return canEditHr(user, eventlyStatus, budgetResolve);
 }
 
 export function canSeeHrBlock(user: User | null | undefined): boolean {

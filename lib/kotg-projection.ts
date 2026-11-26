@@ -1,3 +1,4 @@
+import { APPROVAL_STAGE_STATUS, stageOf, type ApprovalStage } from "./approval";
 import type { KotgBookingWithClient } from "./google-sheets-types";
 import type { EventListRow, EventStatus } from "./types";
 import type {
@@ -146,13 +147,15 @@ export function isEndDateInPast(
  *  The mapping deliberately reuses existing EventStatus values so the
  *  StatusBadge / calendar colouring / filters continue to work unchanged.
  */
+const APPROVAL_STATUSES = new Set<EventStatus>(Object.values(APPROVAL_STAGE_STATUS));
+
 export function mapKotgBookingToEventStatus(
   sheetStatus: string,
   eventlyStatus: ShadowEventEventlyStatus | undefined,
   rawEndDate?: string,
-  /** Manager approval lock (shadow.approval.approved). Approved events
-   *  report APPROVED until their end date passes. */
-  approved?: boolean,
+  /** Approval workflow stage (lib/approval.ts). Any stage past DRAFT
+   *  reports its approval status until the end date passes. */
+  approvalStage?: ApprovalStage,
 ): EventStatus {
   const s = sheetStatus.trim().toLowerCase();
   if (s === "cancelled" || s === "canceled") return "CANCELLED";
@@ -164,7 +167,8 @@ export function mapKotgBookingToEventStatus(
   // after the event ends; the dashboard needs to reflect real calendar
   // time, not the stale cell.
   if (isEndDateInPast(rawEndDate)) return "COMPLETED";
-  if (approved) return "APPROVED";
+  const approvalStatus = approvalStage ? APPROVAL_STAGE_STATUS[approvalStage] : undefined;
+  if (approvalStatus) return approvalStatus;
 
   if (s !== "active") return "UPCOMING";
 
@@ -226,7 +230,7 @@ export function projectKotgBookingRow(
     booking.booking.Status,
     shadow?.eventlyStatus,
     booking.booking.EndDate,
-    shadow?.approval?.approved === true,
+    stageOf(shadow?.approvalWorkflow),
   );
   const now = Date.now();
   // Same day-first-date pitfall as projectKotgCalendarItem — go through
@@ -305,7 +309,7 @@ export function projectKotgCalendarItem(
       booking.booking.Status,
       shadow?.eventlyStatus,
       booking.booking.EndDate,
-      shadow?.approval?.approved === true,
+      stageOf(shadow?.approvalWorkflow),
     ),
     category: inferKotgCategory(booking),
     description: booking.booking.Notes || undefined,
@@ -411,9 +415,9 @@ export function projectGroupedKotgBookingRow(
   else if (anyLive) status = inProgress?.status ?? repRow.status;
   else if (inProgress) status = inProgress.status;
   else status = repRow.status;
-  // Approval is applied to every booking in the group at once, so one
-  // approved member means the whole event is approved.
-  if (!allCompleted && rows.some((r) => r.status === "APPROVED")) status = "APPROVED";
+  // Approval is stored once per event, so every member shares it.
+  const approvalRow = rows.find((r) => APPROVAL_STATUSES.has(r.status));
+  if (!allCompleted && approvalRow) status = approvalRow.status;
 
   return {
     ...repRow,

@@ -95,10 +95,11 @@ export function RoleSwitcher() {
         {[
           "SUPER_ADMIN",
           "ADMIN",
-          "MANAGER",
+          "FIRST_APPROVER",
+          "SECOND_APPROVER",
           "VIEWER",
           ...Object.keys(byRole).filter(
-            (r) => !["SUPER_ADMIN", "ADMIN", "MANAGER", "VIEWER"].includes(r),
+            (r) => !["SUPER_ADMIN", "ADMIN", "FIRST_APPROVER", "SECOND_APPROVER", "VIEWER"].includes(r),
           ),
         ].map(
           (role) =>

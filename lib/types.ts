@@ -32,7 +32,9 @@ export type Role =
   | "ADMIN"
   | "SALES_ADMIN"
   | "CCM_ADMIN"
-  | "MANAGER"
+  | "MANAGER"           // legacy — replaced by FIRST_APPROVER / SECOND_APPROVER
+  | "FIRST_APPROVER"
+  | "SECOND_APPROVER"
   | "FINANCE_LEAD"
   | "FINANCIAL_ADMIN"
   | "HR"
@@ -150,6 +152,10 @@ export type EventStatus =
   | "STAFFING_IN_PROGRESS"    // Jenny finalized; Managers filling Staff (s4)
   | "FINANCIAL_REVIEW"        // Managers finished Staff; Finance Lead filling Financial (s5)
   | "PUBLISHED"               // Financial complete; broadcast to all users
+  | "PENDING_FIRST_APPROVAL"  // Two-stage approval (lib/approval.ts): with the First Approver
+  | "PARTIALLY_APPROVED"      // First Approver accepted; with the Second Approver
+  | "FULLY_APPROVED"          // Second Approver accepted; locked
+  | "PENDING_RESOLVE"         // Rejected; departments resolving the ticked items
   | "UPCOMING"
   | "ONGOING"
   | "COMPLETED"

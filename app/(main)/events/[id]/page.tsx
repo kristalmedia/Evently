@@ -21,11 +21,22 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { OnAirPill } from "@/components/shared/broadcast-marks";
 import { requireSession } from "@/lib/auth";
 import {
-  canApproveEvent,
   canEditEvent,
+  canSubmitForApproval,
   canViewBudget,
+  canWriteDepartment,
   isSuperAdmin,
+  ruleRoleOf,
 } from "@/lib/permissions";
+import {
+  allDeptRostersDone,
+  APPROVAL_STAGE_LABEL,
+  isFullyLocked,
+  isWritableUnderApproval,
+  resolveItemOptions,
+  stageOf,
+  unresolvedItems,
+} from "@/lib/approval";
 import { getAllUsers } from "@/lib/store";
 import {
   canEditDept,
@@ -69,7 +80,12 @@ import {
   canViewAnyInventoryDept,
   visibleInventoryDeptsForUser,
 } from "@/lib/inventory-permissions";
-import { ApprovalButton } from "@/components/events/approval-button";
+import {
+  ProvideApprovalButton,
+  ResolveItemsPanel,
+  RevokeApprovalButton,
+  SubmitForApprovalButton,
+} from "@/components/events/approval-workflow";
 import {
   Table,
   TableBody,
@@ -202,17 +218,56 @@ export default async function EventDetailPage({
     kotg.booking.Status,
     shadow.eventlyStatus,
     kotg.booking.EndDate,
-    shadow.approval?.approved === true,
+    stageOf(shadow.approvalWorkflow),
   );
 
-  // Manager approval lock: every input and write endpoint on the event is
-  // locked for every role (Super Admin included) until a Manager revokes.
-  const locked = shadow.approval?.approved === true;
-  // Edit mode = Admin / Super Admin on an unlocked event. Viewer and
-  // Manager always get View mode.
+  // Two-stage approval workflow (lib/approval.ts). Submitted / partially /
+  // fully approved: every input is locked for every role (Super Admin
+  // included). Pending Resolve: only the items an approver sent back are
+  // unlocked, for their department.
+  const workflow = shadow.approvalWorkflow;
+  const approvalStage = stageOf(workflow);
+  const locked = isFullyLocked(workflow);
+  const rosterWritable = (dept: string) => isWritableUnderApproval(workflow, { kind: "roster", dept });
+  const inventoryWritable = (dept: string) => isWritableUnderApproval(workflow, { kind: "inventory", dept });
+  const otherWritable = isWritableUnderApproval(workflow, { kind: "other" });
+  const budgetWritable = isWritableUnderApproval(workflow, { kind: "budget" });
+  const toResolve = unresolvedItems(workflow);
+  const budgetResolve = toResolve.some((i) => i.key === "budget");
+  // Edit mode = Admin / Super Admin on an event that isn't locked. Viewer
+  // and the approvers always get View mode.
   const editMode = canEditEvent(user) && !locked;
-  const showApproval = canApproveEvent(user);
   const allDepartments = rosterDepartmentNames();
+  const allDeptsGreen = allDeptRostersDone(shadow.rosterByDept, allDepartments);
+
+  // Approval controls. "Provide Approval" goes to whichever approver's turn
+  // it is; "Submit for approval" to Sales Admin / Super Admin once every
+  // department card is green (and, after a rejection, every item resolved).
+  const myRole = ruleRoleOf(user);
+  const approverTurn =
+    (approvalStage === "PENDING_FIRST" && myRole === "FIRST_APPROVER") ||
+    (approvalStage === "PARTIALLY_APPROVED" && myRole === "SECOND_APPROVER");
+  const canRevoke =
+    approvalStage === "FULLY_APPROVED" &&
+    (myRole === "FIRST_APPROVER" || myRole === "SECOND_APPROVER");
+  const showSubmit =
+    canSubmitForApproval(user) &&
+    allDeptsGreen &&
+    (approvalStage === "DRAFT" || (approvalStage === "PENDING_RESOLVE" && toResolve.length === 0));
+  const approvalControls =
+    approverTurn || canRevoke ? (
+      <>
+        {approverTurn && (
+          <ProvideApprovalButton
+            bookingId={bookingId}
+            eventName={eventName}
+            stageLabel={approvalStage === "PENDING_FIRST" ? "First approval" : "Second approval"}
+            resolveOptions={resolveItemOptions(allDepartments)}
+          />
+        )}
+        {canRevoke && <RevokeApprovalButton bookingId={bookingId} eventName={eventName} />}
+      </>
+    ) : null;
 
   // Flat cross-dept roster for the HR editor — every slot from every
   // dept, with the staff user resolved server-side so the client can
@@ -256,7 +311,7 @@ export default async function EventDetailPage({
   const canSeeInventory = canViewAnyInventoryDept(user);
   const inventorySections = visibleInventoryDeptsForUser(user).map((dept) => ({
     dept,
-    canEdit: !locked && canEditInventoryDept(user, dept),
+    canEdit: inventoryWritable(dept) && canEditInventoryDept(user, dept),
   }));
   const inventoryVisible = new Set(inventorySections.map((s) => s.dept));
   const inventoryItems = canSeeInventory
@@ -284,38 +339,58 @@ export default async function EventDetailPage({
             <span className="rounded-md border px-2 py-0.5 text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground">
               {editMode ? "Edit mode" : "View mode"}
             </span>
-            {showApproval && (
-              <ApprovalButton
-                bookingId={bookingId}
-                approved={locked}
-                eventName={eventName}
-                variant="page"
-              />
-            )}
+            {approvalControls}
           </div>
         }
       />
 
-      {locked && (
-        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/[0.06] p-4 text-sm">
-          <LockKeyhole className="h-4 w-4 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+      {locked && workflow && (
+        <div
+          className={
+            "flex items-start gap-3 rounded-xl border p-4 text-sm " +
+            (approvalStage === "FULLY_APPROVED"
+              ? "border-emerald-500/40 bg-emerald-500/[0.06]"
+              : "border-amber-500/40 bg-amber-500/[0.06]")
+          }
+        >
+          <LockKeyhole
+            className={
+              "h-4 w-4 mt-0.5 " +
+              (approvalStage === "FULLY_APPROVED"
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-amber-600 dark:text-amber-400")
+            }
+          />
           <div>
-            <div className="font-medium">Approved — locked for editing</div>
+            <div className="font-medium">{APPROVAL_STAGE_LABEL[approvalStage]} — locked for editing</div>
             <div className="text-xs text-muted-foreground">
-              {shadow.approval?.updatedByName
-                ? "Approved by " + shadow.approval.updatedByName + " on " + new Date(shadow.approval.updatedAt).toLocaleString("en-GB") + ". "
-                : ""}
-              All fields are read-only for every role until a Manager revokes the approval.
+              {workflow.submitted &&
+                "Submitted by " + workflow.submitted.name + " on " + new Date(workflow.submitted.at).toLocaleString("en-GB") + ". "}
+              {approvalStage !== "PENDING_FIRST" && workflow.firstApproval &&
+                "First approval: " + workflow.firstApproval.name + " on " + new Date(workflow.firstApproval.at).toLocaleString("en-GB") + ". "}
+              {approvalStage === "FULLY_APPROVED" && workflow.secondApproval &&
+                "Second approval: " + workflow.secondApproval.name + " on " + new Date(workflow.secondApproval.at).toLocaleString("en-GB") + ". "}
+              {approvalStage === "PENDING_FIRST" && "Waiting for the First Approver. "}
+              {approvalStage === "PARTIALLY_APPROVED" && "Waiting for the Second Approver. "}
+              All fields are read-only for every role.
             </div>
           </div>
         </div>
       )}
 
-      {/* Evently workflow banner hides once the booking is Confirmed —
-          from that point on the page shows the unified "Who's working"
-          roster instead of the workflow tracker. */}
-      {shadow.eventlyStatus !== "PUBLISHED" && (
-        <Card className="border-accent/30 bg-accent/[0.04]">
+      {approvalStage === "PENDING_RESOLVE" && workflow?.rejection && (
+        <ResolveItemsPanel
+          bookingId={bookingId}
+          rejection={workflow.rejection}
+          resolvableKeys={workflow.rejection.items
+            .filter((i) => !i.resolved && canWriteDepartment(user, i.department))
+            .map((i) => i.key)}
+        />
+      )}
+
+      {/* Evently workflow: department cards + approval status. Stays
+          visible through approval (the Submit button lives here). */}
+      <Card className="border-accent/30 bg-accent/[0.04]">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <ClipboardList className="h-4 w-4 text-accent" />
@@ -324,7 +399,11 @@ export default async function EventDetailPage({
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="text-sm">
-              <span className="font-medium">{EVENTLY_STATUS_LABEL[shadow.eventlyStatus]}</span>
+              <span className="font-medium">
+                {approvalStage === "DRAFT"
+                  ? EVENTLY_STATUS_LABEL[shadow.eventlyStatus]
+                  : APPROVAL_STAGE_LABEL[approvalStage]}
+              </span>
               {shadow.activeNotifiedAt && (
                 <span className="text-muted-foreground text-xs ml-2">
                   (all-hands notified{" "}
@@ -333,9 +412,17 @@ export default async function EventDetailPage({
               )}
             </div>
             <DeptCompletionGrid shadow={shadow} departments={allDepartments} />
+            {showSubmit && (
+              <div className="flex justify-end pt-1">
+                <SubmitForApprovalButton
+                  bookingId={bookingId}
+                  eventName={eventName}
+                  resubmit={approvalStage === "PENDING_RESOLVE"}
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
-      )}
 
       {/* Quick facts — date-only (Sheet time component is unreliable;
           see normalizeSheetDate / eventGroup compute above). Start and
@@ -524,7 +611,7 @@ export default async function EventDetailPage({
               bookingId={bookingId}
               rosterByDept={shadow.rosterByDept}
               departments={visible}
-              editableDepts={locked ? [] : visible.filter((d) => canEditDept(user, d))}
+              editableDepts={visible.filter((d) => rosterWritable(d) && canEditDept(user, d))}
             />
           );
         })()
@@ -544,7 +631,7 @@ export default async function EventDetailPage({
                       slots: [],
                       staff: [],
                     };
-                  const editable = !locked && canEditDept(user, deptKey, shadow.eventlyStatus);
+                  const editable = rosterWritable(deptKey) && canEditDept(user, deptKey, shadow.eventlyStatus);
                   return (
                     <DeptRosterEditor
                       key={deptKey}
@@ -566,7 +653,7 @@ export default async function EventDetailPage({
           marks complete (workflow → PUBLISHED, "Confirmed Event").
           Post-confirmation the roster becomes the primary surface via
           ConfirmedRosterEditor above; the HR block is put away. */}
-      {shadow.eventlyStatus === "HR_UNLOCKED" &&
+      {(shadow.eventlyStatus === "HR_UNLOCKED" || budgetResolve) &&
         canViewBudget(user) &&
         canSeeHrBlock(user) && (
           <HrEditor
@@ -580,8 +667,8 @@ export default async function EventDetailPage({
             initialMealTicks={shadow.hr.mealTicks}
             initialOvertime={shadow.hr.overtime}
             completed={shadow.hr.completed}
-            readOnly={locked || !canEditHr(user, shadow.eventlyStatus)}
-            otReadOnly={locked || !canEditHrOvertime(user, shadow.eventlyStatus)}
+            readOnly={!budgetWritable || !canEditHr(user, shadow.eventlyStatus, budgetResolve)}
+            otReadOnly={!budgetWritable || !canEditHrOvertime(user, shadow.eventlyStatus, budgetResolve)}
             viewerDiagnostic={{
               role: user.role,
               secondaryRole: user.secondaryRole,
@@ -668,7 +755,7 @@ export default async function EventDetailPage({
         // viewer can't edit (Manager / Viewer / other-dept Admin) or the
         // event is approved.
         <fieldset
-          disabled={locked || !canEditSalesBlocks(user)}
+          disabled={!otherWritable || !canEditSalesBlocks(user)}
           className="contents"
         >
           <AuthorityApprovalEditor
@@ -685,7 +772,7 @@ export default async function EventDetailPage({
       {(() => {
         const games = shadow.games ?? EMPTY_GAMES_SELECTION;
         if (!canSeeSalesBlocks(user)) return null;
-        const canEditGames = !locked && canEditSalesBlocks(user);
+        const canEditGames = otherWritable && canEditSalesBlocks(user);
         if (!canEditGames && games.selectedGames.length === 0) return null;
         return (
           <GamesSelectionEditor
@@ -696,17 +783,12 @@ export default async function EventDetailPage({
         );
       })()}
 
-      {showApproval && (
+      {approvalControls && (
         <div className="flex items-center justify-end gap-3 border-t pt-4">
           <span className="text-xs text-muted-foreground">
-            {locked ? "This event is approved and locked." : "Reviewed everything above?"}
+            {approverTurn ? "Reviewed everything above?" : "This event is fully approved and locked."}
           </span>
-          <ApprovalButton
-            bookingId={bookingId}
-            approved={locked}
-            eventName={eventName}
-            variant="page"
-          />
+          {approvalControls}
         </div>
       )}
     </div>

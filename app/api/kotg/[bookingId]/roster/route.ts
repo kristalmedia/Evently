@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { eventKeyOrError } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import { canEditDept } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
-  isEventLocked,
   setDeptRoster,
 } from "@/lib/shadow-events";
 import type { DeptRoster } from "@/lib/shadow-events-types";
@@ -49,12 +48,8 @@ export async function PUT(
     );
   }
   const deptKey = dept.name;
-  if (isEventLocked(eventKey)) {
-    return NextResponse.json(
-      { error: "This event is approved and locked. A Manager must revoke approval first." },
-      { status: 423 },
-    );
-  }
+  const locked = lockedResponse(eventKey, { kind: "roster", dept: deptKey });
+  if (locked) return locked;
 
   const shadow = getOrCreateShadowEvent(eventKey);
   if (!canEditDept(user, deptKey, shadow.eventlyStatus)) {
