@@ -713,7 +713,8 @@ export default async function EventDetailPage({
   );
 }
 
-/** Grid of dept-completion chips + HR chip. Finance chip removed —
+/** Grid of department roster-completion chips (one per department). The
+ *  HR (meals) chip was removed from this grid. Finance chip removed —
  *  Finance is no longer part of the Evently workflow (other-cost tracking
  *  lives outside Evently now). */
 function DeptCompletionGrid({
@@ -745,18 +746,6 @@ function DeptCompletionGrid({
           />
         );
       })}
-      <CompletionChip
-        label="HR (meals)"
-        state={
-          shadow.hr.completed
-            ? "done"
-            : shadow.eventlyStatus === "HR_UNLOCKED" ||
-              shadow.eventlyStatus === "FINANCE_UNLOCKED" ||
-              shadow.eventlyStatus === "PUBLISHED"
-            ? "in-progress"
-            : "locked"
-        }
-      />
     </div>
   );
 }
