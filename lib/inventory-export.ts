@@ -31,9 +31,10 @@ export interface InventoryExportBundle {
    *  caller formats to display text. */
   statusLabel?: string;
   items: CatalogItem[];
-  /** One listing per sheet: a single "26 Nov – 29 Nov 2026" sheet when the
-   *  checklist applies to all dates, otherwise one sheet per event day. */
-  sheets: { label: string; ticks: Record<string, EventInventoryTick> }[];
+  /** Sections of the export: a date-range section holds the departments
+   *  whose listing applies to all dates; each per-day section holds the
+   *  departments listed per day. Each section carries its own items. */
+  sheets: { label: string; items: CatalogItem[]; ticks: Record<string, EventInventoryTick> }[];
 }
 
 function tickIn(ticks: Record<string, EventInventoryTick>, itemId: string): EventInventoryTick {
@@ -100,11 +101,10 @@ export function exportInventoryCsv(bundle: InventoryExportBundle): void {
     "At Warehouse",
   ];
   const lines: string[] = [header.join(",")];
-  const grouped = groupByDept(bundle.items);
   const start = bundle.startDate?.trim() || "TBC";
   const end = bundle.endDate?.trim() || "TBC";
   for (const sheet of bundle.sheets) {
-  for (const [dept, items] of grouped) {
+  for (const [dept, items] of groupByDept(sheet.items)) {
     for (const item of items) {
       const t = tickIn(sheet.ticks, item.id);
       lines.push(
@@ -174,9 +174,9 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
   doc.setTextColor(0);
 
   let cursorY = headerY + 28;
-  const grouped = groupByDept(bundle.items);
   for (const sheet of bundle.sheets) {
-  if (bundle.sheets.length > 1 || sheet.label) {
+  if (sheet.items.length === 0) continue;
+  {
     if (cursorY > pageHeight - 120) {
       doc.addPage();
       cursorY = 60;
@@ -185,7 +185,7 @@ export async function exportInventoryPdf(bundle: InventoryExportBundle): Promise
     doc.text(sheet.label, 40, cursorY);
     cursorY += 20;
   }
-  for (const [dept, items] of grouped) {
+  for (const [dept, items] of groupByDept(sheet.items)) {
     if (items.length === 0) continue;
     doc.setFontSize(12);
     doc.text(dept, 40, cursorY);

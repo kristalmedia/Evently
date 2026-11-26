@@ -33,11 +33,12 @@ function dayLabel(d: string): string {
 /**
  * Inventory checklist on the event page.
  *
- * "Apply inventory listing to all dates" (ticked): each department shows ONE
- * box headed "[Start date] - [End date]" with one listing for the whole event.
- * Unticked: each department shows one box per event day, each with its own
- * listing. Both sets of entries are stored, so switching back and forth
- * never loses anything. The tick box is event-wide.
+ * Each department has its own "Apply inventory listing to all dates" tick box
+ * on its heading row. Ticked: ONE box headed "[Start date] - [End date]" with
+ * one listing for the whole event. Unticked: one box per event day, each with
+ * its own listing. Both sets of entries are stored, so switching back and
+ * forth never loses anything. Only someone who can edit that department can
+ * change its tick box.
  */
 export function EventInventoryView({
   bookingId,
@@ -47,7 +48,7 @@ export function EventInventoryView({
   dates,
   statusLabel,
   items,
-  initialApplyAllDates,
+  initialApplyAllDatesByDept,
   initialTicks,
   initialTicksByDate,
   sections,
@@ -61,7 +62,7 @@ export function EventInventoryView({
   dates: string[];
   statusLabel?: string;
   items: CatalogItem[];
-  initialApplyAllDates: boolean;
+  initialApplyAllDatesByDept: Record<string, boolean>;
   initialTicks: Listing;
   initialTicksByDate: Record<string, Listing>;
   /** Departments this viewer may see, in display order. */
@@ -76,14 +77,16 @@ export function EventInventoryView({
   );
   const canEditAny = editableDepts.size > 0;
 
-  const [applyAll, setApplyAll] = useState(initialApplyAllDates);
+  const [applyAllByDept, setApplyAllByDept] = useState<Record<string, boolean>>(initialApplyAllDatesByDept);
   const [ticks, setTicks] = useState<Listing>(initialTicks);
   const [ticksByDate, setTicksByDate] = useState<Record<string, Listing>>(initialTicksByDate);
   const [busy, setBusy] = useState(false);
   const [deptFilter, setDeptFilter] = useState<DeptFilter>("ALL");
 
-  // Without event dates there is nothing to split by — use the single listing.
-  const singleListing = applyAll || dates.length === 0;
+  /** One whole-event listing for this department? Without event dates there
+   *  is nothing to split by, so the single listing is used. */
+  const applyAllFor = (dept: string) => applyAllByDept[dept] ?? true;
+  const singleListingFor = (dept: string) => applyAllFor(dept) || dates.length === 0;
 
   const startDate = dates[0];
   const endDate = dates[dates.length - 1];
@@ -129,20 +132,22 @@ export function EventInventoryView({
   async function save() {
     setBusy(true);
     try {
-      // Send only the items this user can edit, for the mode on screen.
+      // Only the departments this user can edit: each one's tick box, plus
+      // its items in whichever mode that department is showing.
       const mine = items.filter((i) => editableDepts.has(i.dept));
-      const payload: {
-        applyAllDates: boolean;
-        ticks?: Listing;
-        ticksByDate?: Record<string, Listing>;
-      } = { applyAllDates: applyAll };
-      if (singleListing) {
-        payload.ticks = Object.fromEntries(mine.map((i) => [i.id, tickFor(null, i.id)]));
-      } else {
-        payload.ticksByDate = Object.fromEntries(
-          dates.map((d) => [d, Object.fromEntries(mine.map((i) => [i.id, tickFor(d, i.id)]))]),
-        );
-      }
+      const single = mine.filter((i) => singleListingFor(i.dept));
+      const perDay = mine.filter((i) => !singleListingFor(i.dept));
+      const payload = {
+        applyAllDatesByDept: Object.fromEntries(
+          Array.from(editableDepts).map((d) => [d, applyAllFor(d)]),
+        ),
+        ticks: Object.fromEntries(single.map((i) => [i.id, tickFor(null, i.id)])),
+        ticksByDate: Object.fromEntries(
+          perDay.length === 0
+            ? []
+            : dates.map((d) => [d, Object.fromEntries(perDay.map((i) => [i.id, tickFor(d, i.id)]))]),
+        ),
+      };
       const res = await fetch(apiPath(`/api/inventory/event/${bookingId}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -154,6 +159,7 @@ export function EventInventoryView({
       }
       const { record } = await res.json();
       setTicks(record.ticks ?? {});
+      setApplyAllByDept(record.applyAllDatesByDept ?? {});
       setTicksByDate(record.ticksByDate ?? {});
       toast.success("Inventory checklist saved", { position: "bottom-center" });
       router.refresh();
@@ -175,16 +181,22 @@ export function EventInventoryView({
       endDate,
       statusLabel,
       items: visibleItems,
-      sheets: singleListing
-        ? [{ label: rangeLabel, ticks }]
-        : dates.map((d) => ({ label: dayLabel(d), ticks: ticksByDate[d] ?? {} })),
+      sheets: [
+        { label: rangeLabel, items: visibleItems.filter((i) => singleListingFor(i.dept)), ticks },
+        ...dates.map((d) => ({
+          label: dayLabel(d),
+          items: visibleItems.filter((i) => !singleListingFor(i.dept)),
+          ticks: ticksByDate[d] ?? {},
+        })),
+      ].filter((sheet) => sheet.items.length > 0),
     };
   }
 
   /** Boxes for one department: one whole-event box, or one per day. */
-  const boxes: { key: string; label: string; date: string | null }[] = singleListing
-    ? [{ key: "all", label: rangeLabel, date: null }]
-    : dates.map((d) => ({ key: d, label: dayLabel(d), date: d }));
+  const boxesFor = (dept: string): { key: string; label: string; date: string | null }[] =>
+    singleListingFor(dept)
+      ? [{ key: "all", label: rangeLabel, date: null }]
+      : dates.map((d) => ({ key: d, label: dayLabel(d), date: d }));
 
   return (
     <Card>
@@ -237,20 +249,9 @@ export function EventInventoryView({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div className="flex justify-end">
-          <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none">
-            <Checkbox
-              checked={applyAll}
-              disabled={!canEditAny || busy}
-              onCheckedChange={(v) => setApplyAll(v === true)}
-              aria-label="Apply inventory listing to all dates"
-            />
-            Apply inventory listing to all dates
-          </label>
-        </div>
-        {!applyAll && dates.length === 0 && (
-          <div className="text-xs text-muted-foreground text-right -mt-3">
-            Event dates are TBC in the Magnet sheet — showing one listing until they are set.
+        {dates.length === 0 && (
+          <div className="text-xs text-muted-foreground">
+            Event dates are TBC in the Magnet sheet — each department shows one listing until they are set.
           </div>
         )}
 
@@ -267,6 +268,19 @@ export function EventInventoryView({
                     read-only
                   </span>
                 )}
+                {list.length > 0 && (
+                  <label className="ml-auto inline-flex items-center gap-2 text-sm font-normal cursor-pointer select-none">
+                    <Checkbox
+                      checked={applyAllFor(dept)}
+                      disabled={!canEdit || busy}
+                      onCheckedChange={(v) =>
+                        setApplyAllByDept((prev) => ({ ...prev, [dept]: v === true }))
+                      }
+                      aria-label={`Apply ${dept} inventory listing to all dates`}
+                    />
+                    Apply inventory listing to all dates
+                  </label>
+                )}
               </div>
 
               {list.length === 0 ? (
@@ -274,7 +288,7 @@ export function EventInventoryView({
                   No inventory assets registered for {dept}.
                 </div>
               ) : (
-                boxes.map((box) => (
+                boxesFor(dept).map((box) => (
                   <div key={box.key} className="rounded-lg border p-3 space-y-2">
                     <div className="flex items-center gap-2 text-sm font-medium">
                       <CalendarDays className="h-3.5 w-3.5 text-accent" />

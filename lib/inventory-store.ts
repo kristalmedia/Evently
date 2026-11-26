@@ -82,7 +82,7 @@ export async function loadInventoryFromDb(): Promise<void> {
   const items = await query<ItemRow>("SELECT * FROM inventory_items");
   const ticks = await query<{
     event_key: string;
-    apply_all_dates: boolean;
+    apply_all_dates_by_dept: Record<string, boolean>;
     ticks: Record<string, EventInventoryTick>;
     ticks_by_date: Record<string, Record<string, EventInventoryTick>>;
     updated_at: Date;
@@ -95,7 +95,7 @@ export async function loadInventoryFromDb(): Promise<void> {
         r.event_key,
         {
           eventKey: r.event_key,
-          applyAllDates: r.apply_all_dates,
+          applyAllDatesByDept: r.apply_all_dates_by_dept ?? {},
           ticks: r.ticks ?? {},
           ticksByDate: r.ticks_by_date ?? {},
           updatedAt: new Date(r.updated_at).toISOString(),
@@ -217,7 +217,7 @@ export function getEventInventory(eventKey: string): EventInventoryRecord {
   return (
     state().events.get(eventKey) ?? {
       eventKey,
-      applyAllDates: true,
+      applyAllDatesByDept: {},
       ticks: {},
       ticksByDate: {},
       updatedAt: new Date().toISOString(),
@@ -243,15 +243,15 @@ function mergeTicks(
 }
 
 /** Save an event's checklist. Every part is optional and merged:
- *   - applyAllDates: switch between one whole-event listing and per-day
- *     listings (both are kept, so switching never loses entries);
+ *   - applyAllDatesByDept: per department, switch between one whole-event
+ *     listing and per-day listings (both kept, so switching loses nothing);
  *   - ticks: items in the whole-event listing;
  *   - ticksByDate: items per day (YYYY-MM-DD).
  *  Item ids not in a patch are untouched, so each department only writes
  *  its own items. */
 export async function saveEventInventory(input: {
   eventKey: string;
-  applyAllDates?: boolean;
+  applyAllDatesByDept?: Record<string, boolean>;
   ticks?: Record<string, EventInventoryTick>;
   ticksByDate?: Record<string, Record<string, EventInventoryTick>>;
   userId: string;
@@ -265,20 +265,36 @@ export async function saveEventInventory(input: {
   }
   const next: EventInventoryRecord = {
     eventKey: input.eventKey,
-    applyAllDates: input.applyAllDates ?? current.applyAllDates,
+    applyAllDatesByDept: { ...current.applyAllDatesByDept, ...(input.applyAllDatesByDept ?? {}) },
     ticks: mergeTicks(current.ticks, input.ticks ?? {}),
     ticksByDate,
     updatedAt: new Date().toISOString(),
     updatedByUserId: input.userId,
   };
   await query(
-    `INSERT INTO event_inventory (event_key, apply_all_dates, ticks, ticks_by_date, updated_at, updated_by_user_id)
+    `INSERT INTO event_inventory (event_key, apply_all_dates_by_dept, ticks, ticks_by_date, updated_at, updated_by_user_id)
      VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (event_key) DO UPDATE SET apply_all_dates = EXCLUDED.apply_all_dates,
+     ON CONFLICT (event_key) DO UPDATE SET apply_all_dates_by_dept = EXCLUDED.apply_all_dates_by_dept,
        ticks = EXCLUDED.ticks, ticks_by_date = EXCLUDED.ticks_by_date,
        updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id`,
-    [next.eventKey, next.applyAllDates, JSON.stringify(next.ticks), JSON.stringify(next.ticksByDate), next.updatedAt, next.updatedByUserId],
+    [next.eventKey, JSON.stringify(next.applyAllDatesByDept), JSON.stringify(next.ticks), JSON.stringify(next.ticksByDate), next.updatedAt, next.updatedByUserId],
   );
   state().events.set(next.eventKey, next);
   return next;
+}
+
+/** Cascade a department rename into every event's per-department tick-box
+ *  setting (the listings are keyed by item id, so they need nothing). */
+export async function renameInventoryDeptSetting(oldName: string, newName: string): Promise<void> {
+  await query(
+    `UPDATE event_inventory
+       SET apply_all_dates_by_dept = (apply_all_dates_by_dept - $1::text) || jsonb_build_object($2::text, apply_all_dates_by_dept -> $1::text)
+     WHERE apply_all_dates_by_dept ? $1::text`,
+    [oldName, newName],
+  );
+  for (const rec of state().events.values()) {
+    if (!(oldName in rec.applyAllDatesByDept)) continue;
+    const { [oldName]: v, ...rest } = rec.applyAllDatesByDept;
+    rec.applyAllDatesByDept = { ...rest, [newName]: v };
+  }
 }

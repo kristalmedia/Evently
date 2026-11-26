@@ -652,7 +652,7 @@ export default async function EventDetailPage({
             EVENT_STATUSES.find((s) => s.value === row.status)?.label ?? row.status
           }
           items={inventoryItems}
-          initialApplyAllDates={inventoryRecord.applyAllDates}
+          initialApplyAllDatesByDept={inventoryRecord.applyAllDatesByDept}
           initialTicks={inventoryRecord.ticks}
           initialTicksByDate={inventoryRecord.ticksByDate}
           sections={inventorySections}

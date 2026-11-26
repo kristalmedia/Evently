@@ -47,16 +47,25 @@ export interface EventInventoryTick {
 export interface EventInventoryRecord {
   /** Magnet EventID, or the BookingID when a booking has no EventID. */
   eventKey: string;
-  /** "Apply inventory listing to all dates": true = one listing for the
-   *  whole event (`ticks`); false = one listing per event day
-   *  (`ticksByDate`). Both are stored, so switching never loses data. */
-  applyAllDates: boolean;
+  /** "Apply inventory listing to all dates", per department name:
+   *  true = one listing for the whole event (`ticks`); false = one listing
+   *  per event day (`ticksByDate`). Missing department = true. Both
+   *  listings are stored, so switching never loses data. */
+  applyAllDatesByDept: Record<string, boolean>;
   /** Whole-event listing. Sparse — only non-default items are present. */
   ticks: Record<string, EventInventoryTick>;
   /** Per-day listings, keyed YYYY-MM-DD, each sparse like `ticks`. */
   ticksByDate: Record<string, Record<string, EventInventoryTick>>;
   updatedAt: string;
   updatedByUserId?: string;
+}
+
+/** Effective tick-box value for one department (default: ticked). */
+export function appliesToAllDates(
+  record: Pick<EventInventoryRecord, "applyAllDatesByDept">,
+  dept: string,
+): boolean {
+  return record.applyAllDatesByDept[dept] ?? true;
 }
 
 export const EMPTY_TICK: EventInventoryTick = {

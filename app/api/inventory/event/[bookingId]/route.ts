@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import {
-  canEditAnyInventoryDept,
   canEditInventoryDept,
   canViewAnyInventoryDept,
   canViewInventory,
@@ -73,12 +72,13 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * PUT — save the event's checklist. Body (every part optional):
  *   {
- *     applyAllDates?: boolean,                    // the "Apply inventory listing to all dates" tick box
+ *     applyAllDatesByDept?: Record<department, boolean>, // per-department "Apply inventory listing to all dates"
  *     ticks?: Record<itemId, Tick>,               // whole-event listing
  *     ticksByDate?: Record<"YYYY-MM-DD", Record<itemId, Tick>>  // per-day listings
  *   }
- * Items the caller can't edit (other departments) are dropped; the tick
- * box needs edit rights on at least one department. Locked (approved)
+ * Items the caller can't edit (other departments) are dropped, and a
+ * department's tick box can only be changed by someone who can edit that
+ * department. Locked (approved)
  * events reject every write.
  */
 export async function PUT(
@@ -97,7 +97,7 @@ export async function PUT(
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
-    applyAllDates?: unknown;
+    applyAllDatesByDept?: unknown;
     ticks?: unknown;
     ticksByDate?: unknown;
   };
@@ -130,15 +130,16 @@ export async function PUT(
     }
   }
 
-  let applyAllDates: boolean | undefined;
-  if (typeof body.applyAllDates === "boolean") {
-    if (!canEditAnyInventoryDept(user)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const applyAllDatesByDept: Record<string, boolean> = {};
+  if (body.applyAllDatesByDept && typeof body.applyAllDatesByDept === "object") {
+    for (const [dept, value] of Object.entries(body.applyAllDatesByDept as Record<string, unknown>)) {
+      if (typeof value !== "boolean" || !canEditInventoryDept(user, dept)) continue;
+      applyAllDatesByDept[dept] = value;
     }
-    applyAllDates = body.applyAllDates;
   }
+  const flagCount = Object.keys(applyAllDatesByDept).length;
 
-  if (count === 0 && applyAllDates === undefined) {
+  if (count === 0 && flagCount === 0) {
     return NextResponse.json(
       { error: "Nothing to save — no ticks matched an item you're allowed to edit.", rejected },
       { status: 403 },
@@ -147,7 +148,7 @@ export async function PUT(
 
   const updated = await saveEventInventory({
     eventKey,
-    applyAllDates,
+    applyAllDatesByDept,
     ticks,
     ticksByDate,
     userId: user.id,
@@ -156,7 +157,7 @@ export async function PUT(
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,
-    details: `Inventory checklist updated (${updated.applyAllDates ? "all dates" : "per date"}; ${count} item entries)`,
+    details: `Inventory checklist updated (${count} item entries` + (flagCount ? `; listing mode: ${Object.entries(applyAllDatesByDept).map(([d, v]) => `${d}=${v ? "all dates" : "per date"}`).join(", ")}` : "") + ")",
   });
   return NextResponse.json({ record: updated, rejected });
 }

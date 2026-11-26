@@ -169,4 +169,15 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
         ADD COLUMN ticks_by_date JSONB NOT NULL DEFAULT '{}'::jsonb;
     `,
   },
+  {
+    // "Apply inventory listing to all dates" is per DEPARTMENT, not per
+    // event: { "<Department name>": true|false }. A department missing from
+    // the map defaults to true (one whole-event listing).
+    id: 3,
+    sql: `
+      ALTER TABLE event_inventory
+        ADD COLUMN apply_all_dates_by_dept JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE event_inventory DROP COLUMN apply_all_dates;
+    `,
+  },
 ];

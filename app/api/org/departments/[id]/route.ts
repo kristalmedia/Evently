@@ -8,7 +8,7 @@ import {
   updateDepartment,
 } from "@/lib/org-store";
 import { getAllUsers, logAudit, upsertUser } from "@/lib/store";
-import { reassignCatalogDepartment } from "@/lib/inventory-store";
+import { reassignCatalogDepartment, renameInventoryDeptSetting } from "@/lib/inventory-store";
 import { renameRosterDepartment } from "@/lib/shadow-events";
 import { UNASSIGNED_DEPARTMENT } from "@/lib/org-store";
 
@@ -64,6 +64,7 @@ export async function PATCH(
   const usersMoved = await moveUsers(existing.name, name);
   const assetsMoved = await reassignCatalogDepartment(existing.name, name);
   await renameRosterDepartment(existing.name, name);
+  await renameInventoryDeptSetting(existing.name, name);
   await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
