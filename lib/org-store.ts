@@ -11,11 +11,12 @@
  * IT adds here is a label only and is treated as VIEWER by the rules
  * until rules for it exist.
  *
- * Both lists are globalThis-anchored for HMR survival and persisted to
- * `.data/org.json` so edits survive restarts.
+ * Both lists are stored in PostgreSQL (tables `departments`, `roles`);
+ * reads come from a per-process cache loaded at start-up (lib/db-init.ts)
+ * and every write is awaited against Postgres before the cache changes.
  */
 
-import { loadSnapshot, registerSnapshot } from "./persist";
+import { query } from "./db";
 
 const SEED_DEPARTMENTS = [
   "Sales",
@@ -71,76 +72,63 @@ function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function seedStore(): OrgStore {
-  const snap = loadSnapshot<{ departments?: DepartmentRecord[]; roles?: RoleRecord[] }>("org");
-  const departments = new Map<string, DepartmentRecord>();
-  const roles = new Map<string, RoleRecord>();
-  if (snap?.departments?.length) {
-    for (const d of snap.departments) departments.set(d.id, d);
-  } else {
-    const now = new Date().toISOString();
-    for (const name of SEED_DEPARTMENTS) {
-      const id = makeId("dept");
-      departments.set(id, { id, name, createdAt: now });
-    }
-  }
-  if (snap?.roles?.length) {
-    for (const r of snap.roles) roles.set(r.id, r);
-  }
-  return { departments, roles };
-}
-
-/** Invariants enforced on every load (incl. a live store left over from an
- *  older build): Unassigned exists and is builtin; the four rule roles exist
- *  and are builtin. Other departments/roles are left exactly as IT set them. */
-function ensureInvariants(s: OrgStore): void {
-  let unassigned = Array.from(s.departments.values()).find(
-    (d) => d.name.toLowerCase() === UNASSIGNED_DEPARTMENT.toLowerCase(),
-  );
-  if (!unassigned) {
-    const id = makeId("dept");
-    unassigned = { id, name: UNASSIGNED_DEPARTMENT, createdAt: new Date().toISOString() };
-  }
-  s.departments.set(unassigned.id, { ...unassigned, builtin: true });
-  for (const d of s.departments.values()) {
-    if (d.id !== unassigned.id && d.builtin) s.departments.set(d.id, { ...d, builtin: false });
-  }
-
-  // Seed-order timestamps so the rule roles list first, in rule order.
-  const base = Date.parse("2026-01-01T00:00:00.000Z");
-  RULE_ROLES.forEach((name, i) => {
-    const existing = Array.from(s.roles.values()).find((r) => r.name === name);
-    const createdAt = new Date(base + i * 1000).toISOString();
-    if (existing) {
-      s.roles.set(existing.id, { ...existing, builtin: true, createdAt });
-    } else {
-      const id = makeId("role");
-      s.roles.set(id, { id, name, label: RULE_ROLE_LABEL[name], createdAt, builtin: true });
-    }
-  });
-  for (const r of s.roles.values()) {
-    if (!(RULE_ROLES as readonly string[]).includes(r.name) && r.builtin) {
-      s.roles.set(r.id, { ...r, builtin: false });
-    }
-  }
-}
-
 const g = globalThis as unknown as { __kristal_org_store?: OrgStore };
-const orgStore: OrgStore = g.__kristal_org_store ?? (g.__kristal_org_store = seedStore());
-ensureInvariants(orgStore);
 
-registerSnapshot("org", () => {
-  const s = g.__kristal_org_store ?? orgStore;
-  return {
-    departments: Array.from(s.departments.values()),
-    roles: Array.from(s.roles.values()),
+function org(): OrgStore {
+  if (!g.__kristal_org_store) throw new Error("Evently database not loaded yet (organization).");
+  return g.__kristal_org_store;
+}
+
+/** Load departments + roles from Postgres into the read cache. */
+export async function loadOrgFromDb(): Promise<void> {
+  const deps = await query<{ id: string; name: string; builtin: boolean; created_at: Date }>(
+    "SELECT id, name, builtin, created_at FROM departments",
+  );
+  const rls = await query<{ id: string; name: string; label: string; builtin: boolean; created_at: Date }>(
+    "SELECT id, name, label, builtin, created_at FROM roles",
+  );
+  g.__kristal_org_store = {
+    departments: new Map(
+      deps.map((d) => [d.id, { id: d.id, name: d.name, builtin: d.builtin, createdAt: new Date(d.created_at).toISOString() }]),
+    ),
+    roles: new Map(
+      rls.map((r) => [r.id, { id: r.id, name: r.name, label: r.label, builtin: r.builtin, createdAt: new Date(r.created_at).toISOString() }]),
+    ),
   };
-});
+}
+
+/** Database-level invariants, run at start-up (lib/db-init.ts): seed the
+ *  default departments on an empty table, make sure "Unassigned" and the
+ *  four rule roles exist and are built-in. Other rows are left as IT set them. */
+export async function ensureOrgInvariants(): Promise<void> {
+  const [{ n }] = await query<{ n: string }>("SELECT count(*)::text AS n FROM departments");
+  if (Number(n) === 0) {
+    for (const name of SEED_DEPARTMENTS) {
+      await query("INSERT INTO departments (id, name) VALUES ($1, $2)", [makeId("dept"), name]);
+    }
+  }
+  await query(
+    `INSERT INTO departments (id, name, builtin) SELECT $1, $2, TRUE
+     WHERE NOT EXISTS (SELECT 1 FROM departments WHERE lower(name) = lower($2))`,
+    [makeId("dept"), UNASSIGNED_DEPARTMENT],
+  );
+  await query("UPDATE departments SET builtin = (lower(name) = lower($1))", [UNASSIGNED_DEPARTMENT]);
+
+  const base = Date.parse("2026-01-01T00:00:00.000Z");
+  for (const [i, name] of RULE_ROLES.entries()) {
+    await query(
+      `INSERT INTO roles (id, name, label, builtin, created_at) VALUES ($1, $2, $3, TRUE, $4)
+       ON CONFLICT (name) DO UPDATE SET builtin = TRUE, created_at = EXCLUDED.created_at`,
+      [makeId("role"), name, RULE_ROLE_LABEL[name], new Date(base + i * 1000).toISOString()],
+    );
+  }
+  await query("UPDATE roles SET builtin = FALSE WHERE NOT (name = ANY($1))", [RULE_ROLES as unknown as string[]]);
+}
 
 // ─── Department CRUD ──────────────────────────────────────────────────────
 
 export function listDepartments(): DepartmentRecord[] {
-  return Array.from(orgStore.departments.values()).sort((a, b) =>
+  return Array.from(org().departments.values()).sort((a, b) =>
     a.name.localeCompare(b.name),
   );
 }
@@ -154,55 +142,58 @@ export function orderedDepartmentNames(): string[] {
 }
 
 export function getDepartmentById(id: string): DepartmentRecord | null {
-  return orgStore.departments.get(id) ?? null;
+  return org().departments.get(id) ?? null;
 }
 
 export function getDepartmentByName(name: string): DepartmentRecord | null {
   const trimmed = name.trim().toLowerCase();
-  for (const d of orgStore.departments.values()) {
+  for (const d of org().departments.values()) {
     if (d.name.toLowerCase() === trimmed) return d;
   }
   return null;
 }
 
-export function addDepartment(name: string): DepartmentRecord {
+export async function addDepartment(name: string): Promise<DepartmentRecord> {
   const trimmed = name.trim();
   const id = makeId("dept");
   const rec: DepartmentRecord = { id, name: trimmed, createdAt: new Date().toISOString() };
-  orgStore.departments.set(id, rec);
+  await query("INSERT INTO departments (id, name, created_at) VALUES ($1, $2, $3)", [id, trimmed, rec.createdAt]);
+  org().departments.set(id, rec);
   return rec;
 }
 
-export function updateDepartment(id: string, name: string): DepartmentRecord | null {
-  const existing = orgStore.departments.get(id);
+export async function updateDepartment(id: string, name: string): Promise<DepartmentRecord | null> {
+  const existing = org().departments.get(id);
   if (!existing) return null;
   const next = { ...existing, name: name.trim() };
-  orgStore.departments.set(id, next);
+  await query("UPDATE departments SET name = $2 WHERE id = $1", [id, next.name]);
+  org().departments.set(id, next);
   return next;
 }
 
-export function deleteDepartment(id: string): boolean {
-  const existing = orgStore.departments.get(id);
+export async function deleteDepartment(id: string): Promise<boolean> {
+  const existing = org().departments.get(id);
   if (!existing) return false;
   if (existing.builtin) return false;
-  return orgStore.departments.delete(id);
+  await query("DELETE FROM departments WHERE id = $1", [id]);
+  return org().departments.delete(id);
 }
 
 // ─── Role CRUD ────────────────────────────────────────────────────────────
 
 export function listRoles(): RoleRecord[] {
-  return Array.from(orgStore.roles.values()).sort((a, b) =>
+  return Array.from(org().roles.values()).sort((a, b) =>
     a.createdAt.localeCompare(b.createdAt),
   );
 }
 
 export function getRoleById(id: string): RoleRecord | null {
-  return orgStore.roles.get(id) ?? null;
+  return org().roles.get(id) ?? null;
 }
 
 export function getRoleByName(name: string): RoleRecord | null {
   const trimmed = name.trim().toLowerCase();
-  for (const r of orgStore.roles.values()) {
+  for (const r of org().roles.values()) {
     if (r.name.toLowerCase() === trimmed) return r;
   }
   return null;
@@ -221,35 +212,38 @@ export function slugifyRoleName(input: string): string {
   return /^[0-9]/.test(base) ? `_${base}` : base;
 }
 
-export function addRole(input: { name: string; label?: string }): RoleRecord {
+export async function addRole(input: { name: string; label?: string }): Promise<RoleRecord> {
   const name = input.name.trim();
   const label = input.label?.trim() || name;
   const id = makeId("role");
   const rec: RoleRecord = { id, name, label, createdAt: new Date().toISOString() };
-  orgStore.roles.set(id, rec);
+  await query("INSERT INTO roles (id, name, label, created_at) VALUES ($1, $2, $3, $4)", [id, name, label, rec.createdAt]);
+  org().roles.set(id, rec);
   return rec;
 }
 
-export function updateRole(
+export async function updateRole(
   id: string,
   patch: { name?: string; label?: string },
-): RoleRecord | null {
-  const existing = orgStore.roles.get(id);
+): Promise<RoleRecord | null> {
+  const existing = org().roles.get(id);
   if (!existing) return null;
   const next: RoleRecord = {
     ...existing,
     label: patch.label?.trim() || existing.label,
     name: existing.builtin ? existing.name : patch.name?.trim() || existing.name,
   };
-  orgStore.roles.set(id, next);
+  await query("UPDATE roles SET name = $2, label = $3 WHERE id = $1", [id, next.name, next.label]);
+  org().roles.set(id, next);
   return next;
 }
 
-export function deleteRole(id: string): boolean {
-  const existing = orgStore.roles.get(id);
+export async function deleteRole(id: string): Promise<boolean> {
+  const existing = org().roles.get(id);
   if (!existing) return false;
   if (existing.builtin) return false;
-  return orgStore.roles.delete(id);
+  await query("DELETE FROM roles WHERE id = $1", [id]);
+  return org().roles.delete(id);
 }
 
 /** Display label for a role id as stored on User.role. */

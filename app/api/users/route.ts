@@ -40,14 +40,14 @@ export async function POST(req: Request) {
   if (!body.fullName || !body.email || !body.department || !body.role) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
   }
-  const user = inviteUser({
+  const user = await inviteUser({
     fullName: body.fullName,
     email: body.email,
     department: body.department,
     role: body.role,
     jobTitle: body.jobTitle,
   });
-  logAudit({
+  await logAudit({
     kind: "USER_INVITED",
     actor: session!.user,
     targetUserId: user.id,
@@ -103,9 +103,9 @@ export async function DELETE(req: Request) {
   }
 
   const target = (await import("@/lib/store")).getUserById(id);
-  const ok = deleteUser(id);
+  const ok = await deleteUser(id);
   if (ok && target) {
-    logAudit({
+    await logAudit({
       kind: "USER_UPDATED",
       actor: session!.user,
       targetUserId: id,

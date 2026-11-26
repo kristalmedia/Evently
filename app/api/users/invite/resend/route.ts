@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
-  const user = refreshInvitation(id);
+  const user = await refreshInvitation(id);
   if (!user) {
     return NextResponse.json(
       { error: "User not found or already verified" },

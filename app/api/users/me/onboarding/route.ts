@@ -26,6 +26,6 @@ export async function POST() {
   }
 
   const updated = { ...fresh, onboardingSeenAt: new Date().toISOString() };
-  upsertUser(updated);
+  await upsertUser(updated);
   return NextResponse.json({ user: updated });
 }

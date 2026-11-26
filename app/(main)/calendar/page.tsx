@@ -1,3 +1,4 @@
+import { eventKeyOf } from "@/lib/kotg-client";
 import { PageHeader } from "@/components/shared/page-header";
 import { EventsCalendar } from "@/components/events/events-calendar";
 import { UnscheduledBookingsStrip } from "@/components/events/unscheduled-bookings-strip";
@@ -50,9 +51,9 @@ export default async function CalendarPage() {
       title: kotgDisplayTitle(b),
       status: mapKotgBookingToEventStatus(
         b.booking.Status,
-        getShadowEvent(b.booking.BookingID)?.eventlyStatus,
+        getShadowEvent(eventKeyOf(b))?.eventlyStatus,
         b.booking.EndDate,
-        getShadowEvent(b.booking.BookingID)?.approval?.approved === true,
+        getShadowEvent(eventKeyOf(b))?.approval?.approved === true,
       ),
       category: inferKotgCategory(b),
       venue: b.booking.LocationDetails || undefined,

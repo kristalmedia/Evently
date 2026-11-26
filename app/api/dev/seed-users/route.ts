@@ -1,3 +1,4 @@
+import { ensureDbReady } from "@/lib/db-init";
 import { NextResponse } from "next/server";
 import { getAllUsers } from "@/lib/store";
 import { TEST_LOGIN_ENABLED } from "@/lib/test-login";
@@ -9,6 +10,7 @@ import { TEST_LOGIN_ENABLED } from "@/lib/test-login";
  * not to exist, so the user directory can't be enumerated anonymously.
  */
 export async function GET() {
+  await ensureDbReady();
   if (!TEST_LOGIN_ENABLED) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }

@@ -43,8 +43,8 @@ export async function POST(req: Request) {
       { status: 409 },
     );
   }
-  const dept = addDepartment(name);
-  logAudit({
+  const dept = await addDepartment(name);
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
     details: `Organization: added department "${dept.name}"`,

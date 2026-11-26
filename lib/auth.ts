@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import type { Session } from "./types";
 import { getUserByEmail, getUserById, provisionEntraUser, upsertUser } from "./store";
 import { auth } from "./better-auth";
+import { ensureDbReady } from "./db-init";
 
 const SESSION_COOKIE = "km_session";
 
@@ -13,13 +14,17 @@ const SESSION_COOKIE = "km_session";
  */
 
 export async function getSession(): Promise<Session | null> {
+  // Reading the request headers first marks the caller as dynamic, so
+  // `next build` never tries to prerender a page that needs the database.
+  const requestHeaders = await headers();
+  await ensureDbReady();
   // 1. Real Entra ID session takes priority.
-  const entraSession = await auth.api.getSession({ headers: await headers() });
+  const entraSession = await auth.api.getSession({ headers: requestHeaders });
   const entraEmail = entraSession?.user?.email;
   if (entraEmail) {
     const user =
       getUserByEmail(entraEmail) ??
-      provisionEntraUser({ email: entraEmail, fullName: entraSession.user?.name ?? entraEmail });
+      await provisionEntraUser({ email: entraEmail, fullName: entraSession.user?.name ?? entraEmail });
     if (user.status === "disabled") return null;
     // createdAt should be a Date (Better Auth types it that way), but
     // the persistent JSON snapshot can reload it as a plain string if
@@ -58,12 +63,13 @@ export async function requireSession(): Promise<Session> {
 }
 
 export async function signInAsUserId(userId: string): Promise<Session | null> {
+  await ensureDbReady();
   const user = getUserById(userId);
   if (!user || user.status === "disabled") return null;
   // In the mock scaffold, INVITED users must complete /set-password before signing in.
   if (user.verificationStatus === "INVITED") return null;
 
-  upsertUser({ ...user, lastLoginAt: new Date().toISOString() });
+  await upsertUser({ ...user, lastLoginAt: new Date().toISOString() });
 
   const jar = await cookies();
   const issuedAt = new Date().toISOString();

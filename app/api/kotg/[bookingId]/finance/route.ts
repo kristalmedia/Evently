@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { lockedResponse } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import { canEditFinance } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
@@ -29,7 +29,10 @@ export async function PUT(
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+  const resolved = await eventKeyOrError(bookingId);
+  if (resolved.error) return resolved.error;
+  const eventKey = resolved.eventKey;
+  const locked = lockedResponse(eventKey);
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
@@ -37,7 +40,7 @@ export async function PUT(
     complete?: boolean;
   };
 
-  const shadow = getOrCreateShadowEvent(bookingId);
+  const shadow = getOrCreateShadowEvent(eventKey);
   if (!canEditFinance(user, shadow.eventlyStatus)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -55,15 +58,15 @@ export async function PUT(
     );
   }
 
-  let next = updateShadowEvent(bookingId, {
+  let next = await updateShadowEvent(eventKey, {
     finance: { ...shadow.finance, lines },
   });
 
   if (body.complete === true) {
-    next = markFinanceComplete(bookingId, user.id);
+    next = await markFinanceComplete(eventKey, user.id);
   }
 
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,

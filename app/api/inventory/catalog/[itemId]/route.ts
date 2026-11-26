@@ -61,7 +61,7 @@ export async function PATCH(
     );
   }
 
-  const updated = updateCatalogItem(itemId, patch);
+  const updated = await updateCatalogItem(itemId, patch);
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   // Reference equality means the store detected a no-op (every patched
@@ -85,7 +85,7 @@ export async function PATCH(
       changes.push(`quantity: ${item.quantity} → ${updated.quantity}`);
     }
     if (changes.length > 0) {
-      logAudit({
+      await logAudit({
         kind: "STATUS_CHANGED",
         actor: user,
         details: `Inventory: ${item.dept} / "${item.name}" updated — ${changes.join("; ")}`,
@@ -118,9 +118,9 @@ export async function DELETE(
   if (!canEditInventoryDept(user, item.dept)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const ok = deleteCatalogItem(itemId);
+  const ok = await deleteCatalogItem(itemId);
   if (!ok) return NextResponse.json({ error: "Could not delete" }, { status: 500 });
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     details: `Inventory: removed custom item "${item.name}" from ${item.dept}`,

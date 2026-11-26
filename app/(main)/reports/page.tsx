@@ -1,3 +1,4 @@
+import { eventKeyOf } from "@/lib/kotg-client";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/shared/page-header";
 import { ReportsWithAudit } from "@/components/reports/reports-with-audit";
@@ -36,7 +37,7 @@ export default async function ReportsPage() {
   // authorised. Sheet booking + shadow record are the source of truth;
   // there's no more Section-5-staff / Section-6-costs to sum from.
   const rows: ReportRow[] = bookings.map((b) => {
-    const shadow = getShadowEvent(b.booking.BookingID);
+    const shadow = getShadowEvent(eventKeyOf(b));
     const status = mapKotgBookingToEventStatus(
       b.booking.Status,
       shadow?.eventlyStatus,
@@ -72,7 +73,7 @@ export default async function ReportsPage() {
     return base;
   });
 
-  const auditEntries = getAuditEntries().slice(0, 500); // cap for performance
+  const auditEntries = await getAuditEntries(500);
 
   return (
     <div className="space-y-6">

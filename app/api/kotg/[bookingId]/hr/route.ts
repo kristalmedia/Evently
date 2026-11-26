@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { lockedResponse } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import { canEditHr, canEditHrOvertime } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
@@ -41,7 +41,10 @@ export async function PUT(
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+  const resolved = await eventKeyOrError(bookingId);
+  if (resolved.error) return resolved.error;
+  const eventKey = resolved.eventKey;
+  const locked = lockedResponse(eventKey);
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
@@ -50,7 +53,7 @@ export async function PUT(
     complete?: boolean;
   };
 
-  const shadow = getOrCreateShadowEvent(bookingId);
+  const shadow = getOrCreateShadowEvent(eventKey);
 
   // Split permission: canEditHr covers meal + complete (HR-only);
   // canEditHrOvertime is broader and includes Finance Lead during
@@ -87,7 +90,7 @@ export async function PUT(
     );
   }
 
-  let next = updateShadowEvent(bookingId, {
+  let next = await updateShadowEvent(eventKey, {
     hr: { ...shadow.hr, mealTicks, overtime },
   });
 
@@ -96,14 +99,14 @@ export async function PUT(
   // confirmed" fan-out that used to fire here has been removed
   // (see lib/event-notifications.ts) pending the notification rewrite.
   if (body.complete === true && canMealOrComplete) {
-    next = markHrComplete(bookingId, user.id);
+    next = await markHrComplete(eventKey, user.id);
   }
 
   const mealCount = Object.values(mealTicks).reduce(
     (n, t) => n + (t.am ? 1 : 0) + (t.pm ? 1 : 0),
     0,
   );
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,

@@ -124,7 +124,10 @@ export interface EventApproval {
 }
 
 export interface ShadowEventRecord {
-  bookingId: string;
+  /** Magnet EventID (one record per logical event, shared by every
+   *  ServiceBookings row with that EventID), or the BookingID for a
+   *  booking without an EventID. See eventKeyOf in lib/kotg-client.ts. */
+  eventKey: string;
   eventlyStatus: ShadowEventEventlyStatus;
   /** ISO timestamp of when the "booking is now Active — all-hands notify"
    *  fan-out fired. Set once, never cleared — used to avoid double-firing

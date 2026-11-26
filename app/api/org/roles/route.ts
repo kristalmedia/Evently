@@ -61,8 +61,8 @@ export async function POST(req: Request) {
       { status: 409 },
     );
   }
-  const role = addRole({ name: stable, label });
-  logAudit({
+  const role = await addRole({ name: stable, label });
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
     details: `Organization: added role "${role.label}" (stable: ${role.name})`,

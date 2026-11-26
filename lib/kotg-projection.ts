@@ -5,7 +5,7 @@ import type {
   ShadowEventRecord,
 } from "./shadow-events-types";
 import { getShadowEvent } from "./shadow-events";
-import { addOneDayISO, fullCalendarEnd, isVisibleBookingStatus } from "./kotg-client";
+import { addOneDayISO, eventKeyOf, fullCalendarEnd, isVisibleBookingStatus } from "./kotg-client";
 
 // Re-exported so existing server-side imports keep working.
 export { addOneDayISO, fullCalendarEnd, isVisibleBookingStatus };
@@ -221,7 +221,7 @@ export function kotgOrganizerLabel(booking: KotgBookingWithClient): string {
 export function projectKotgBookingRow(
   booking: KotgBookingWithClient,
 ): EventListRow {
-  const shadow = getShadowEvent(booking.booking.BookingID);
+  const shadow = getShadowEvent(eventKeyOf(booking));
   const status = mapKotgBookingToEventStatus(
     booking.booking.Status,
     shadow?.eventlyStatus,
@@ -280,7 +280,7 @@ export function projectKotgCalendarItem(
   description?: string;
   venue?: string;
 } {
-  const shadow = getShadowEvent(booking.booking.BookingID);
+  const shadow = getShadowEvent(eventKeyOf(booking));
   // Normalize both dates through the same day-first-aware parser that
   // hasScheduledDate uses, rather than handing FullCalendar the raw Sheet
   // string — a day-first "25/09/2026" StartDate would pass

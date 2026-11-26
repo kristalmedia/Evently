@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { toNextJsHandler } from "better-auth/next-js";
 import { auth } from "@/lib/better-auth";
+import { ensureDbReady } from "@/lib/db-init";
 
 /**
  * When the app is served under NEXT_BASE_PATH (e.g. "/evently"), Next.js
@@ -40,10 +41,12 @@ function restoreBasePath(req: NextRequest): NextRequest {
 
 const { GET: authGET, POST: authPOST } = toNextJsHandler(auth);
 
-export function GET(req: NextRequest) {
+export async function GET(req: NextRequest) {
+  await ensureDbReady();
   return authGET(restoreBasePath(req));
 }
 
-export function POST(req: NextRequest) {
+export async function POST(req: NextRequest) {
+  await ensureDbReady();
   return authPOST(restoreBasePath(req));
 }

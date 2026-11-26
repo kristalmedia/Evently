@@ -8,6 +8,9 @@ const basePath = process.env.NEXT_BASE_PATH || undefined;
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Node-only database driver: load it from node_modules at runtime
+  // instead of bundling it (its optional native binding breaks webpack).
+  serverExternalPackages: ["pg"],
   basePath,
   experimental: {
     optimizePackageImports: ["lucide-react"],

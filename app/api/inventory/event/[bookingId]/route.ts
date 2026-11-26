@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { lockedResponse } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import {
   canEditInventoryDept,
   canViewAnyInventoryDept,
@@ -31,7 +31,10 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { bookingId } = await params;
-  const record = getEventInventory(bookingId);
+  const resolved = await eventKeyOrError(bookingId);
+  if (resolved.error) return resolved.error;
+  const eventKey = resolved.eventKey;
+  const record = getEventInventory(eventKey);
   // Filter ticks down to those for items in a dept this user can view.
   // Missing/unknown item ids are also dropped so a stale tick doesn't
   // leak through if the catalog item was later deleted.
@@ -78,7 +81,15 @@ export async function PUT(
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
 
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+
+  const resolved = await eventKeyOrError(bookingId);
+
+  if (resolved.error) return resolved.error;
+
+  const eventKey = resolved.eventKey;
+
+  const locked = lockedResponse(eventKey);
+
   if (locked) return locked;
   const body = (await req.json().catch(() => ({}))) as {
     ticks?: Record<string, unknown>;
@@ -115,12 +126,12 @@ export async function PUT(
     );
   }
 
-  const updated = saveEventInventoryTicks({
-    bookingId,
+  const updated = await saveEventInventoryTicks({
+    eventKey,
     patch: authorized,
     userId: user.id,
   });
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,

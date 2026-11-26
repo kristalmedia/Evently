@@ -244,13 +244,13 @@ export default async function SettingsPage() {
             </div>
             <div className="grid grid-cols-[1fr_auto] gap-3 items-center px-3 py-2">
               <div>
-                <div className="font-mono text-xs">AUTH_SESSION_DB_PATH</div>
+                <div className="font-mono text-xs">Session storage</div>
                 <div className="text-[0.7rem] text-muted-foreground">
-                  JSON snapshot file for the user/session tables. Delete this
-                  file to force a full sign-out of every user.
+                  Sign-in sessions live in the PostgreSQL database, so
+                  restarts and deploys don't sign anyone out.
                 </div>
               </div>
-              <Badge variant={process.env.AUTH_SESSION_DB_PATH ? "signal" : "muted"}>
+              <Badge variant="signal">
                 {sessionDbPath}
               </Badge>
             </div>
@@ -271,7 +271,7 @@ export default async function SettingsPage() {
               </li>
               <li>
                 A full sign-out of every user (useful after a secret rotation)
-                is <code className="font-mono">rm {sessionDbPath}</code> + restart.
+                is <code className="font-mono">DELETE FROM session;</code> in the database.
               </li>
             </ol>
           </div>

@@ -63,7 +63,7 @@ export async function PATCH(
     thirdRole: undefined,
     inventoryDept: undefined,
   };
-  upsertUser(updated);
+  await upsertUser(updated);
 
   const changes: string[] = [];
   if (body.fullName && body.fullName !== existing.fullName) {
@@ -74,7 +74,7 @@ export async function PATCH(
     changes.push(`department: ${existing.department} → ${department}`);
   }
   if (changes.length) {
-    logAudit({
+    await logAudit({
       kind: "USER_UPDATED",
       actor: session!.user,
       targetUserId: existing.id,

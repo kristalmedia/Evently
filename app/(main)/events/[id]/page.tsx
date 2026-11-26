@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { eventKeyOf } from "@/lib/kotg-client";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
@@ -179,7 +180,10 @@ export default async function EventDetailPage({
       return sum + (Number.isFinite(n) ? n : 0);
     }, 0);
 
-  const shadow = getOrCreateShadowEvent(bookingId);
+  // Evently data is stored once per event (Magnet EventID), shared by
+  // every booking row of the event.
+  const eventKey = eventKeyOf(kotg);
+  const shadow = getOrCreateShadowEvent(eventKey);
   const row = projectKotgBookingRow(kotg);
   const showBudget = canViewBudget(user);
   const budget = sumShadowBudget(shadow);
@@ -247,7 +251,7 @@ export default async function EventDetailPage({
   const inventoryItems = canSeeInventory
     ? listCatalogItems().filter((item) => inventoryVisible.has(item.dept))
     : [];
-  const inventoryRecord = getEventInventory(bookingId);
+  const inventoryRecord = getEventInventory(eventKey);
 
   return (
     <div className="space-y-8">

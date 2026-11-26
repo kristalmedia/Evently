@@ -1,0 +1,18 @@
+# Local PostgreSQL for Evently development.
+#   docker compose up -d
+# then in .env.local:
+#   DATABASE_URL=postgres://evently:evently@localhost:5432/evently
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evently
+      POSTGRES_PASSWORD: evently
+      POSTGRES_DB: evently
+    ports:
+      - "5432:5432"
+    volumes:
+      - evently-pg:/var/lib/postgresql/data
+volumes:
+  evently-pg:

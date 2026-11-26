@@ -5,84 +5,101 @@ import type {
   InventoryDept,
 } from "./inventory-types";
 import { buildSeedCatalog } from "./inventory-seed";
-import { LEGACY_INVENTORY_DEPT } from "./inventory-types";
-import { loadSnapshot, registerSnapshot } from "./persist";
+import { query } from "./db";
 
 /**
- * In-memory store for the inventory feature — one global catalog (item
- * list per dept, editable) plus per-event tick records (Required / Qty /
- * Prepared / Warehouse booleans, keyed by bookingId → itemId).
+ * Inventory — PostgreSQL tables `inventory_items` (the department-owned
+ * catalog) and `event_inventory` (per-event checklist ticks, keyed by the
+ * event key: Magnet EventID, or BookingID when a booking has none).
  *
- * Same globalThis-anchoring pattern as lib/store.ts and lib/shadow-events.ts
- * so Next.js dev-mode HMR doesn't wipe an in-progress edit session; still
- * process-lifetime only (a full `pm2 restart` clears it back to seed).
+ * Reads come from a per-process cache loaded at start-up (lib/db-init.ts);
+ * every write is awaited against Postgres before the cache changes.
  */
 
-const g = globalThis as unknown as {
-  __kristal_inventory?: {
-    catalog: Map<string, CatalogItem>;
-    events: Map<string, EventInventoryRecord>;
-  };
+type InventoryCache = {
+  catalog: Map<string, CatalogItem>;
+  events: Map<string, EventInventoryRecord>;
 };
 
-type InventorySnapshot = { catalog?: CatalogItem[]; events?: EventInventoryRecord[] };
+const g = globalThis as unknown as { __kristal_inventory?: InventoryCache };
 
-function state(): { catalog: Map<string, CatalogItem>; events: Map<string, EventInventoryRecord> } {
-  if (!g.__kristal_inventory) {
-    const snap = loadSnapshot<InventorySnapshot>("inventory");
-    const catalog = new Map<string, CatalogItem>();
-    const events = new Map<string, EventInventoryRecord>();
-    if (snap?.catalog) {
-      for (const item of snap.catalog) catalog.set(item.id, item);
-    } else {
-      for (const item of buildSeedCatalog()) catalog.set(item.id, item);
-    }
-    if (snap?.events) for (const r of snap.events) events.set(r.bookingId, r);
-    g.__kristal_inventory = { catalog, events };
-  }
-  // Idempotent migration: items owned by a legacy section code
-  // (SALES_AND_EVENT, TECH_OPS, …) move to the registered department that
-  // replaced it (Sales, Technical, CCM, IT, Unassigned).
-  const cat = g.__kristal_inventory.catalog;
-  for (const [id, item] of cat) {
-    const mapped = LEGACY_INVENTORY_DEPT[item.dept];
-    if (mapped && mapped !== item.dept) cat.set(id, { ...item, dept: mapped });
-  }
+function state(): InventoryCache {
+  if (!g.__kristal_inventory) throw new Error("Evently database not loaded yet (inventory).");
   return g.__kristal_inventory;
 }
 
-registerSnapshot("inventory", () => {
-  const s = g.__kristal_inventory;
-  if (!s) return undefined;
-  return {
-    catalog: Array.from(s.catalog.values()),
-    events: Array.from(s.events.values()),
-  };
-});
+type ItemRow = {
+  id: string;
+  department: string;
+  name: string;
+  description: string | null;
+  is_seed: boolean;
+  quantity: number;
+  created_at: Date;
+  updated_at: Date;
+};
 
-/** Move ownership of one item to another department. Returns null when
- *  the id doesn't exist. Per-event ticks are keyed by item id, so they
- *  follow the item to its new department. */
-export function transferCatalogItem(id: string, toDept: string): CatalogItem | null {
-  const s = state();
-  const existing = s.catalog.get(id);
-  if (!existing) return null;
-  const next: CatalogItem = { ...existing, dept: toDept, updatedAt: new Date().toISOString() };
-  s.catalog.set(id, next);
-  return next;
+function rowToItem(r: ItemRow): CatalogItem {
+  return {
+    id: r.id,
+    dept: r.department,
+    name: r.name,
+    description: r.description ?? undefined,
+    isSeed: r.is_seed,
+    quantity: r.quantity,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
 }
 
-/** Cascade a department rename / delete: every item owned by `fromDept`
- *  moves to `toDept`. Returns the number of items moved. */
-export function reassignCatalogDepartment(fromDept: string, toDept: string): number {
-  const s = state();
-  let n = 0;
-  for (const [id, item] of s.catalog) {
-    if (item.dept !== fromDept) continue;
-    s.catalog.set(id, { ...item, dept: toDept, updatedAt: new Date().toISOString() });
-    n += 1;
+async function saveItem(item: CatalogItem): Promise<CatalogItem> {
+  await query(
+    `INSERT INTO inventory_items (id, department, name, description, is_seed, quantity, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (id) DO UPDATE SET department = EXCLUDED.department, name = EXCLUDED.name,
+       description = EXCLUDED.description, quantity = EXCLUDED.quantity, updated_at = EXCLUDED.updated_at`,
+    [item.id, item.dept, item.name, item.description ?? null, item.isSeed, item.quantity, item.createdAt, item.updatedAt],
+  );
+  state().catalog.set(item.id, item);
+  return item;
+}
+
+/** Seed the catalog on a brand-new (empty) database. */
+export async function seedInventoryIfEmpty(): Promise<void> {
+  const [{ n }] = await query<{ n: string }>("SELECT count(*)::text AS n FROM inventory_items");
+  if (Number(n) > 0) return;
+  for (const item of buildSeedCatalog()) {
+    await query(
+      `INSERT INTO inventory_items (id, department, name, description, is_seed, quantity, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
+      [item.id, item.dept, item.name, item.description ?? null, item.isSeed, item.quantity, item.createdAt, item.updatedAt],
+    );
   }
-  return n;
+}
+
+/** Load catalog + per-event ticks from Postgres into the read cache. */
+export async function loadInventoryFromDb(): Promise<void> {
+  const items = await query<ItemRow>("SELECT * FROM inventory_items");
+  const ticks = await query<{
+    event_key: string;
+    ticks: Record<string, EventInventoryTick>;
+    updated_at: Date;
+    updated_by_user_id: string | null;
+  }>("SELECT * FROM event_inventory");
+  g.__kristal_inventory = {
+    catalog: new Map(items.map((r) => [r.id, rowToItem(r)])),
+    events: new Map(
+      ticks.map((r) => [
+        r.event_key,
+        {
+          eventKey: r.event_key,
+          ticks: r.ticks ?? {},
+          updatedAt: new Date(r.updated_at).toISOString(),
+          updatedByUserId: r.updated_by_user_id ?? undefined,
+        },
+      ]),
+    ),
+  };
 }
 
 function makeCustomId(): string {
@@ -91,25 +108,21 @@ function makeCustomId(): string {
 
 // ─── Catalog ──────────────────────────────────────────────────────────────
 
-/** All catalog items, unsorted — callers group/sort as needed. */
 export function listCatalogItems(): CatalogItem[] {
   return Array.from(state().catalog.values());
 }
 
-/** Look up one catalog item by id. */
 export function getCatalogItem(id: string): CatalogItem | null {
   return state().catalog.get(id) ?? null;
 }
 
-/** Add a custom (non-seed) item to the given department. Returns the
- *  fully-populated new record. */
-export function addCatalogItem(input: {
+export async function addCatalogItem(input: {
   dept: InventoryDept;
   name: string;
   quantity?: number;
-}): CatalogItem {
+}): Promise<CatalogItem> {
   const now = new Date().toISOString();
-  const item: CatalogItem = {
+  return saveItem({
     id: makeCustomId(),
     dept: input.dept,
     name: input.name.trim(),
@@ -117,33 +130,22 @@ export function addCatalogItem(input: {
     quantity: Math.max(0, Math.floor(input.quantity ?? 0)),
     createdAt: now,
     updatedAt: now,
-  };
-  state().catalog.set(item.id, item);
-  return item;
+  });
 }
 
-/** Delete any catalog item (seed or custom). Returns false only when the
- *  id doesn't exist. Seed-protection was removed per the "Delete button
- *  for every item" spec — if a dept wants their original seed roster
- *  back, a process restart will rebuild it from lib/inventory-seed.ts. */
-export function deleteCatalogItem(id: string): boolean {
-  const s = state();
-  if (!s.catalog.has(id)) return false;
-  return s.catalog.delete(id);
+export async function deleteCatalogItem(id: string): Promise<boolean> {
+  if (!state().catalog.has(id)) return false;
+  await query("DELETE FROM inventory_items WHERE id = $1", [id]);
+  return state().catalog.delete(id);
 }
 
-/** Update any subset of a catalog item's editable fields in one write.
- *  Returns the updated record, or null if the id doesn't exist. Writes
- *  are shallow — only the fields present in `patch` are touched. Does
- *  NOT touch updatedAt if every field in the patch already matches the
- *  stored value (so a no-op PATCH stays reference-equal for the caller
- *  to detect and skip auditing). */
-export function updateCatalogItem(
+/** Update any subset of an item's editable fields. Returns the SAME object
+ *  reference when nothing changed (callers use that to skip auditing). */
+export async function updateCatalogItem(
   id: string,
   patch: { name?: string; description?: string; quantity?: number },
-): CatalogItem | null {
-  const s = state();
-  const existing = s.catalog.get(id);
+): Promise<CatalogItem | null> {
+  const existing = state().catalog.get(id);
   if (!existing) return null;
 
   const next: CatalogItem = { ...existing };
@@ -156,21 +158,15 @@ export function updateCatalogItem(
       changed = true;
     }
   }
-
   if (patch.description !== undefined) {
-    const trimmed = patch.description.trim().slice(0, 1000);
-    // Treat "" as "clear the description" rather than "no change".
-    const nextDescription = trimmed || undefined;
+    const nextDescription = patch.description.trim().slice(0, 1000) || undefined;
     if (nextDescription !== existing.description) {
       next.description = nextDescription;
       changed = true;
     }
   }
-
   if (patch.quantity !== undefined) {
-    const q = Number.isFinite(patch.quantity)
-      ? Math.max(0, Math.floor(patch.quantity))
-      : 0;
+    const q = Number.isFinite(patch.quantity) ? Math.max(0, Math.floor(patch.quantity)) : 0;
     if (q !== existing.quantity) {
       next.quantity = q;
       changed = true;
@@ -179,63 +175,78 @@ export function updateCatalogItem(
 
   if (!changed) return existing;
   next.updatedAt = new Date().toISOString();
-  s.catalog.set(id, next);
-  return next;
+  return saveItem(next);
 }
 
-/** @deprecated Use updateCatalogItem({ quantity }). Kept as a thin shim so
- *  older callers (and the quantity-only PATCH path in the API route)
- *  continue to work during the transition. */
-export function setCatalogItemQuantity(
-  id: string,
-  quantity: number,
-): CatalogItem | null {
+/** @deprecated Use updateCatalogItem({ quantity }). */
+export function setCatalogItemQuantity(id: string, quantity: number): Promise<CatalogItem | null> {
   return updateCatalogItem(id, { quantity });
+}
+
+/** Move ownership of one item to another department. Per-event ticks are
+ *  keyed by item id, so they follow the item. */
+export async function transferCatalogItem(id: string, toDept: string): Promise<CatalogItem | null> {
+  const existing = state().catalog.get(id);
+  if (!existing) return null;
+  return saveItem({ ...existing, dept: toDept, updatedAt: new Date().toISOString() });
+}
+
+/** Cascade a department rename / delete: every item owned by `fromDept`
+ *  moves to `toDept`. Returns the number of items moved. */
+export async function reassignCatalogDepartment(fromDept: string, toDept: string): Promise<number> {
+  const rows = await query<{ id: string }>(
+    "UPDATE inventory_items SET department = $2, updated_at = now() WHERE department = $1 RETURNING id",
+    [fromDept, toDept],
+  );
+  const now = new Date().toISOString();
+  for (const { id } of rows) {
+    const item = state().catalog.get(id);
+    if (item) state().catalog.set(id, { ...item, dept: toDept, updatedAt: now });
+  }
+  return rows.length;
 }
 
 // ─── Per-event ticks ──────────────────────────────────────────────────────
 
-/** Read one booking's tick record. Returns an empty record (no ticks) if
- *  the booking has never been touched — callers don't need to null-check. */
-export function getEventInventory(bookingId: string): EventInventoryRecord {
-  const existing = state().events.get(bookingId);
-  if (existing) return existing;
-  return {
-    bookingId,
-    ticks: {},
-    updatedAt: new Date().toISOString(),
-  };
+/** One event's tick record (empty when never touched). */
+export function getEventInventory(eventKey: string): EventInventoryRecord {
+  return (
+    state().events.get(eventKey) ?? {
+      eventKey,
+      ticks: {},
+      updatedAt: new Date().toISOString(),
+    }
+  );
 }
 
-/** Merge a partial set of tick updates into a booking's record. Any item
- *  ids not present in `patch` are left untouched — callers can save just
- *  the depts they can edit without wiping the others' state. */
-export function saveEventInventoryTicks(input: {
-  bookingId: string;
+/** Merge a partial set of tick updates into an event's record. Item ids not
+ *  in `patch` are untouched, so each department saves only its own items. */
+export async function saveEventInventoryTicks(input: {
+  eventKey: string;
   patch: Record<string, EventInventoryTick>;
   userId: string;
-}): EventInventoryRecord {
-  const s = state();
-  const current = s.events.get(input.bookingId) ?? {
-    bookingId: input.bookingId,
-    ticks: {},
-    updatedAt: new Date().toISOString(),
-  };
+}): Promise<EventInventoryRecord> {
+  const current = getEventInventory(input.eventKey);
   const nextTicks: Record<string, EventInventoryTick> = { ...current.ticks };
   for (const [itemId, tick] of Object.entries(input.patch)) {
-    // Sparse: drop entries that are exactly the empty tick to keep the
-    // store lean (matches how getEventInventory treats absent entries).
     const isEmpty =
       !tick.required && !tick.prepared && !tick.atWarehouse && tick.quantity === 0;
     if (isEmpty) delete nextTicks[itemId];
     else nextTicks[itemId] = tick;
   }
   const next: EventInventoryRecord = {
-    bookingId: input.bookingId,
+    eventKey: input.eventKey,
     ticks: nextTicks,
     updatedAt: new Date().toISOString(),
     updatedByUserId: input.userId,
   };
-  s.events.set(input.bookingId, next);
+  await query(
+    `INSERT INTO event_inventory (event_key, ticks, updated_at, updated_by_user_id)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (event_key) DO UPDATE SET ticks = EXCLUDED.ticks,
+       updated_at = EXCLUDED.updated_at, updated_by_user_id = EXCLUDED.updated_by_user_id`,
+    [next.eventKey, JSON.stringify(next.ticks), next.updatedAt, next.updatedByUserId],
+  );
+  state().events.set(next.eventKey, next);
   return next;
 }

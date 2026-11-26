@@ -57,8 +57,8 @@ export async function POST(req: Request) {
   if (!canEditInventoryDept(user, dept)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const item = addCatalogItem({ dept, name });
-  logAudit({
+  const item = await addCatalogItem({ dept, name });
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     details: `Inventory: added custom item "${item.name}" to ${item.dept}`,

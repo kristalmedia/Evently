@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { eventKeyOrError } from "@/lib/event-lock";
 import { canEditDept } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
@@ -32,6 +33,9 @@ export async function PUT(
   const user = session?.user;
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
   const { bookingId } = await params;
+  const resolved = await eventKeyOrError(bookingId);
+  if (resolved.error) return resolved.error;
+  const eventKey = resolved.eventKey;
 
   const body = (await req.json().catch(() => ({}))) as {
     deptKey?: string;
@@ -45,14 +49,14 @@ export async function PUT(
     );
   }
   const deptKey = dept.name;
-  if (isEventLocked(bookingId)) {
+  if (isEventLocked(eventKey)) {
     return NextResponse.json(
       { error: "This event is approved and locked. A Manager must revoke approval first." },
       { status: 423 },
     );
   }
 
-  const shadow = getOrCreateShadowEvent(bookingId);
+  const shadow = getOrCreateShadowEvent(eventKey);
   if (!canEditDept(user, deptKey, shadow.eventlyStatus)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -88,10 +92,10 @@ export async function PUT(
     nextBlock.completedByUserId = existing?.completedByUserId ?? user.id;
   }
 
-  const updated = setDeptRoster(bookingId, deptKey, nextBlock);
+  const updated = await setDeptRoster(eventKey, deptKey, nextBlock);
   const emptiedWhilePublished =
     existing?.completed === true && !isCompleted && slots.length === 0;
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,

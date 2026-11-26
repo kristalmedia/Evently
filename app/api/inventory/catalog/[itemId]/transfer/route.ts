@@ -44,8 +44,8 @@ export async function POST(
     );
   }
 
-  const updated = transferCatalogItem(itemId, target.name);
-  logAudit({
+  const updated = await transferCatalogItem(itemId, target.name);
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     details: `Inventory: transferred "${item.name}" from ${item.dept} to ${target.name}`,

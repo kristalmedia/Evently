@@ -45,7 +45,8 @@ export interface EventInventoryTick {
 }
 
 export interface EventInventoryRecord {
-  bookingId: string;
+  /** Magnet EventID, or the BookingID when a booking has no EventID. */
+  eventKey: string;
   /** Sparse — only items with any non-default state need to be present. */
   ticks: Record<string, EventInventoryTick>;
   updatedAt: string;

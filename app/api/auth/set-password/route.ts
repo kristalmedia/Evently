@@ -1,3 +1,4 @@
+import { ensureDbReady } from "@/lib/db-init";
 import { NextResponse } from "next/server";
 import { verifyUserPassword } from "@/lib/store";
 
@@ -7,6 +8,7 @@ import { verifyUserPassword } from "@/lib/store";
  * a real password policy server-side.
  */
 export async function POST(req: Request) {
+  await ensureDbReady();
   const body = (await req.json().catch(() => ({}))) as {
     token?: string;
     password?: string;
@@ -24,7 +26,7 @@ export async function POST(req: Request) {
   // ⚠ Demo-only "hash". Replace with bcrypt in production.
   const passwordHash = `mock$${Buffer.from(body.password).toString("base64")}`;
 
-  const user = verifyUserPassword(body.token, passwordHash);
+  const user = await verifyUserPassword(body.token, passwordHash);
   if (!user) {
     return NextResponse.json(
       { error: "Invitation not found or already used" },

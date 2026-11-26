@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { lockedResponse } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import { canEditSalesBlocks } from "@/lib/kotg-permissions";
 import {
   clearGamesSelection,
@@ -56,18 +56,26 @@ export async function PUT(
   }
 
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+
+  const resolved = await eventKeyOrError(bookingId);
+
+  if (resolved.error) return resolved.error;
+
+  const eventKey = resolved.eventKey;
+
+  const locked = lockedResponse(eventKey);
+
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as { selectedGames?: unknown };
   const selectedGames = sanitizeSelection(body.selectedGames);
 
-  const updated = setGamesSelection(
-    bookingId,
+  const updated = await setGamesSelection(
+    eventKey,
     { selectedGames },
     user.id,
   );
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,
@@ -92,11 +100,19 @@ export async function DELETE(
   }
 
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+
+  const resolved = await eventKeyOrError(bookingId);
+
+  if (resolved.error) return resolved.error;
+
+  const eventKey = resolved.eventKey;
+
+  const locked = lockedResponse(eventKey);
+
   if (locked) return locked;
 
-  const updated = clearGamesSelection(bookingId, user.id);
-  logAudit({
+  const updated = await clearGamesSelection(eventKey, user.id);
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,

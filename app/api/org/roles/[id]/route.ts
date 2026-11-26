@@ -40,8 +40,8 @@ export async function PATCH(
       { status: 400 },
     );
   }
-  const updated = updateRole(id, { label });
-  logAudit({
+  const updated = await updateRole(id, { label });
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
     details: `Organization: renamed role (stable: ${existing.name}) "${existing.label}" → "${label}"`,
@@ -79,11 +79,11 @@ export async function DELETE(
       u.secondaryRole === existing.name ||
       u.thirdRole === existing.name,
   ).length;
-  const ok = deleteRole(id);
+  const ok = await deleteRole(id);
   if (!ok) {
     return NextResponse.json({ error: "Delete failed." }, { status: 500 });
   }
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user!,
     details: `Organization: deleted role "${existing.label}" (stable: ${existing.name}; was held by ${inUse} user${inUse === 1 ? "" : "s"})`,

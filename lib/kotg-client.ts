@@ -36,3 +36,10 @@ export function fullCalendarEnd(
   if (end <= start) return undefined;
   return addOneDayISO(end);
 }
+
+/** The key Evently stores per-event data under: the Magnet EventID (shared
+ *  by every ServiceBookings row of one event), or the BookingID for a
+ *  booking with no EventID. */
+export function eventKeyOf(b: { booking: { EventID?: string; BookingID: string } }): string {
+  return b.booking.EventID?.trim() || b.booking.BookingID;
+}

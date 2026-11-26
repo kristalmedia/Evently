@@ -10,90 +10,111 @@ import type {
   VerificationStatus,
 } from "./types";
 import { DEFAULT_CATEGORIES } from "./constants";
-import { SEED_EVENTS, SEED_USERS, SEED_VENUES } from "./mock-data";
+import { SEED_EVENTS, SEED_VENUES } from "./mock-data";
 import { makeId } from "./utils";
-import { loadSnapshot, registerSnapshot } from "./persist";
+import { query } from "./db";
 
 /**
- * Module-scoped in-memory store, anchored to globalThis so HMR doesn't
- * clobber test data during development.
+ * Users + audit log live in PostgreSQL (tables `users`, `audit_log`).
+ * Reads come from a per-process cache loaded at start-up
+ * (lib/db-init.ts → loadUsersFromDb); every write is awaited against
+ * Postgres FIRST and only then applied to the cache, so the cache can never
+ * hold something the database doesn't.
+ *
+ * The legacy EventConcept events / venues / categories and the (disabled)
+ * notifications remain static in-process data — nothing writes them any
+ * more (KOTG bookings come from the Sheet; notifications are switched off).
  */
 type Store = {
-  users: Map<string, User>;
   events: Map<string, EventConcept>;
   venues: Map<string, EventVenue>;
   categories: Map<string, EventCategory>;
   notifications: Map<string, Notification>;
 };
 
-const g = globalThis as unknown as { __kristal_store?: Store };
-
-function seedUsers(): Map<string, User> {
-  // Persisted directory wins (role / department edits made on the Users
-  // page survive restarts). Seed users missing from the snapshot — e.g.
-  // a new account added to lib/mock-data.ts later — are appended.
-  const snap = loadSnapshot<User[]>("users");
-  const users = new Map<string, User>();
-  if (Array.isArray(snap)) for (const u of snap) users.set(u.id, u);
-  const emails = new Set(Array.from(users.values()).map((u) => u.email.toLowerCase()));
-  for (const u of SEED_USERS) {
-    if (users.has(u.id) || emails.has(u.email.toLowerCase())) continue;
-    users.set(u.id, u);
-  }
-  return users;
-}
+const g = globalThis as unknown as {
+  __kristal_store?: Store;
+  __kristal_users?: Map<string, User>;
+};
 
 function seed(): Store {
-  const users = seedUsers();
   const events = new Map(SEED_EVENTS.map((e) => [e.id, e]));
   const venues = new Map(SEED_VENUES.map((v) => [v.id, v]));
   const categories = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
   const notifications = new Map<string, Notification>();
-  return { users, events, venues, categories, notifications };
+  return { events, venues, categories, notifications };
 }
 
 export const store: Store = g.__kristal_store ?? (g.__kristal_store = seed());
 
-registerSnapshot("users", () =>
-  Array.from((g.__kristal_store ?? store).users.values()),
-);
-
-// Nov 2026 strip: automatic event-notification fan-outs were removed
-// pending a rewrite of Evently's notification settings. Any stale
-// records left in memory from before the strip (the "14 unread
-// notifications about events that already happened" bug) are wiped
-// on module load so they don't keep surfacing on the Notifications
-// page or in the top-bar badge. HMR reloads this file frequently in
-// dev, so this doubles as a continuous no-op clear — harmless because
-// no caller creates notifications any more. REMOVE this line when the
-// notification system is rebuilt.
+// Notifications are disabled pending the notification-settings rebuild.
 store.notifications.clear();
 
-// ─── User queries ──────────────────────────────────────────────────────────
+// ─── Users (PostgreSQL) ────────────────────────────────────────────────────
+
+function users(): Map<string, User> {
+  if (!g.__kristal_users) {
+    throw new Error("Evently database not loaded yet (users).");
+  }
+  return g.__kristal_users;
+}
+
+/** Load (or reload) every user from Postgres into the read cache. */
+export async function loadUsersFromDb(): Promise<void> {
+  const rows = await query<{ data: User }>("SELECT data FROM users");
+  g.__kristal_users = new Map(rows.map((r) => [r.data.id, r.data]));
+}
+
+/** Insert-or-update one user row. Used by every user write below. */
+async function saveUser(user: User): Promise<User> {
+  await query(
+    `INSERT INTO users (id, email, full_name, department, role, status, data, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (id) DO UPDATE SET
+       email = EXCLUDED.email, full_name = EXCLUDED.full_name,
+       department = EXCLUDED.department, role = EXCLUDED.role,
+       status = EXCLUDED.status, data = EXCLUDED.data, updated_at = now()`,
+    [
+      user.id,
+      user.email,
+      user.fullName,
+      user.department,
+      user.role,
+      user.status,
+      JSON.stringify(user),
+    ],
+  );
+  users().set(user.id, user);
+  return user;
+}
+
 export function getAllUsers(): User[] {
-  return Array.from(store.users.values()).sort((a, b) =>
-    a.fullName.localeCompare(b.fullName)
+  return Array.from(users().values()).sort((a, b) =>
+    a.fullName.localeCompare(b.fullName),
   );
 }
 export function getUserById(id: string) {
-  return store.users.get(id) ?? null;
+  return users().get(id) ?? null;
 }
 export function getUserByEmail(email: string) {
-  return getAllUsers().find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null;
+  const e = email.toLowerCase();
+  for (const u of users().values()) if (u.email.toLowerCase() === e) return u;
+  return null;
 }
-export function upsertUser(user: User) {
-  store.users.set(user.id, user);
-  return user;
+export async function upsertUser(user: User): Promise<User> {
+  return saveUser(user);
 }
-export function deleteUser(id: string) {
-  return store.users.delete(id);
+export async function deleteUser(id: string): Promise<boolean> {
+  const rows = await query("DELETE FROM users WHERE id = $1 RETURNING id", [id]);
+  users().delete(id);
+  return rows.length > 0;
 }
 
 /**
  * Create a new user in INVITED state with a fresh invitation token.
  * They must complete `/auth/set-password` before they're VERIFIED.
  */
-export function inviteUser(input: Omit<User, "id" | "createdAt" | "verificationStatus" | "invitationToken" | "invitedAt" | "verifiedAt" | "passwordHash" | "status"> & { status?: "active" | "disabled" }): User {
+export async function inviteUser(input: Omit<User, "id" | "createdAt" | "verificationStatus" | "invitationToken" | "invitedAt" | "verifiedAt" | "passwordHash" | "status"> & { status?: "active" | "disabled" }): Promise<User> {
   const now = new Date().toISOString();
   const record: User = {
     ...input,
@@ -104,18 +125,15 @@ export function inviteUser(input: Omit<User, "id" | "createdAt" | "verificationS
     invitedAt: now,
     createdAt: now,
   };
-  store.users.set(record.id, record);
-  return record;
+  return saveUser(record);
 }
 
 /**
- * Provision a Viewer account for a user who signed in successfully via
- * Microsoft Entra ID but doesn't exist in Evently yet. No invitation/password
- * flow is needed — Entra already verified their identity — so the account
- * is created directly in VERIFIED state. Department is left "Unassigned"
- * for a Super Admin to correct on the Users page.
+ * Provision a Viewer account for a user who signed in via Microsoft Entra ID
+ * but doesn't exist in Evently yet. Department "Unassigned" until a Super
+ * Admin corrects it on the Users page.
  */
-export function provisionEntraUser(input: { email: string; fullName: string }): User {
+export async function provisionEntraUser(input: { email: string; fullName: string }): Promise<User> {
   const now = new Date().toISOString();
   const record: User = {
     id: makeId("u"),
@@ -130,51 +148,39 @@ export function provisionEntraUser(input: { email: string; fullName: string }): 
     createdAt: now,
     lastLoginAt: now,
   };
-  store.users.set(record.id, record);
-  return record;
+  return saveUser(record);
 }
 
-/**
- * Regenerate the invitation token (used by "Resend invite" action).
- */
-export function refreshInvitation(id: string): User | null {
-  const user = store.users.get(id);
+/** Regenerate the invitation token (used by "Resend invite" action). */
+export async function refreshInvitation(id: string): Promise<User | null> {
+  const user = users().get(id);
   if (!user || user.verificationStatus !== "INVITED") return null;
-  const updated: User = {
+  return saveUser({
     ...user,
     invitationToken: makeId("tok"),
     invitedAt: new Date().toISOString(),
-  };
-  store.users.set(id, updated);
-  return updated;
+  });
 }
 
-/**
- * Find a user by their invitation token — used by /auth/set-password.
- */
+/** Find a user by their invitation token — used by /auth/set-password. */
 export function findUserByInvitationToken(token: string): User | null {
-  for (const u of store.users.values()) {
+  for (const u of users().values()) {
     if (u.invitationToken === token && u.verificationStatus === "INVITED") return u;
   }
   return null;
 }
 
-/**
- * Complete verification — burn the token, mark verified, store password hash.
- * In real deployment, hash server-side with bcrypt/argon2.
- */
-export function verifyUserPassword(token: string, passwordHash: string): User | null {
+/** Complete verification — burn the token, mark verified, store password hash. */
+export async function verifyUserPassword(token: string, passwordHash: string): Promise<User | null> {
   const user = findUserByInvitationToken(token);
   if (!user) return null;
-  const updated: User = {
+  return saveUser({
     ...user,
     verificationStatus: "VERIFIED",
     verifiedAt: new Date().toISOString(),
     invitationToken: undefined,
     passwordHash,
-  };
-  store.users.set(user.id, updated);
-  return updated;
+  });
 }
 
 // ─── Event queries ─────────────────────────────────────────────────────────
@@ -293,19 +299,15 @@ export function broadcastNotification(input: Omit<Notification, "id" | "createdA
   return created;
 }
 
-// ─── Audit log (spec §8) ───────────────────────────────────────────────────
-const auditStore: { entries: Map<string, AuditEntry> } =
-  (globalThis as unknown as { __kristal_audit?: { entries: Map<string, AuditEntry> } }).__kristal_audit
-  ?? ((globalThis as unknown as { __kristal_audit?: { entries: Map<string, AuditEntry> } }).__kristal_audit = { entries: new Map() });
-
-export function logAudit(input: {
+// ─── Audit log (spec §8) — PostgreSQL table audit_log ──────────────────────
+export async function logAudit(input: {
   kind: AuditKind;
   actor: { id: string; email: string; fullName: string };
   eventId?: string;
   eventRefNo?: string;
   targetUserId?: string;
   details?: string;
-}): AuditEntry {
+}): Promise<AuditEntry> {
   const entry: AuditEntry = {
     id: makeId("aud"),
     kind: input.kind,
@@ -318,14 +320,34 @@ export function logAudit(input: {
     details: input.details,
     createdAt: new Date().toISOString(),
   };
-  auditStore.entries.set(entry.id, entry);
+  await query(
+    `INSERT INTO audit_log (id, kind, actor_user_id, actor_email, actor_name, event_id, event_ref_no, target_user_id, details, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [entry.id, entry.kind, entry.actorUserId, entry.actorEmail, entry.actorName,
+     entry.eventId ?? null, entry.eventRefNo ?? null, entry.targetUserId ?? null,
+     entry.details ?? null, entry.createdAt],
+  );
   return entry;
 }
 
-export function getAuditEntries(): AuditEntry[] {
-  return Array.from(auditStore.entries.values()).sort(
-    (a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)
-  );
+export async function getAuditEntries(limit = 500): Promise<AuditEntry[]> {
+  const rows = await query<{
+    id: string; kind: AuditKind; actor_user_id: string; actor_email: string; actor_name: string;
+    event_id: string | null; event_ref_no: string | null; target_user_id: string | null;
+    details: string | null; created_at: Date;
+  }>("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT $1", [limit]);
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    actorUserId: r.actor_user_id,
+    actorEmail: r.actor_email,
+    actorName: r.actor_name,
+    eventId: r.event_id ?? undefined,
+    eventRefNo: r.event_ref_no ?? undefined,
+    targetUserId: r.target_user_id ?? undefined,
+    details: r.details ?? undefined,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
 }
 
 // ─── Notification action mark ──────────────────────────────────────────────

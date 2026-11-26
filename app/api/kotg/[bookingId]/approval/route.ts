@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { canApproveEvent } from "@/lib/permissions";
-import { getKotgBookingsWithClients } from "@/lib/google-sheets";
+import { eventKeyOrError } from "@/lib/event-lock";
 import { setEventApproval } from "@/lib/shadow-events";
 import { logAudit } from "@/lib/store";
 
@@ -13,9 +13,8 @@ import { logAudit } from "@/lib/store";
  *                    Super Admin included.
  *   approved: false  "Revoke Approval": unlocks so Admins can edit again.
  *
- * One logical event can span several ServiceBookings rows sharing an
- * EventID; the flag is applied to every booking in that group so the
- * lock holds no matter which booking URL the event is opened through.
+ * The lock is stored once per event (Magnet EventID), so it holds for every
+ * booking row of the event, whichever booking URL it was opened through.
  *
  * Auth: Manager role only (events.approve — Super Admin is deliberately
  * excluded per the rules).
@@ -36,31 +35,17 @@ export async function POST(
     return NextResponse.json({ error: "approved must be true or false." }, { status: 400 });
   }
 
-  let bookingIds = [bookingId];
-  try {
-    const all = await getKotgBookingsWithClients();
-    const target = all.find((b) => b.booking.BookingID === bookingId);
-    if (!target) {
-      return NextResponse.json({ error: "Booking not found." }, { status: 404 });
-    }
-    const eventId = target.booking.EventID?.trim();
-    if (eventId) {
-      bookingIds = all
-        .filter((b) => (b.booking.EventID ?? "").trim() === eventId)
-        .map((b) => b.booking.BookingID);
-    }
-  } catch {
-    // Sheet outage: fall back to the single booking — still enforces the
-    // lock on the page the Manager is looking at.
-  }
+  const resolved = await eventKeyOrError(bookingId);
+  if (resolved.error) return resolved.error;
+  const eventKey = resolved.eventKey;
 
-  for (const id of bookingIds) setEventApproval(id, body.approved, user);
+  await setEventApproval(eventKey, body.approved, user);
 
-  logAudit({
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,
-    details: `Event ${body.approved ? "approved (locked)" : "approval revoked (unlocked)"} by Manager — ${bookingIds.length} booking${bookingIds.length === 1 ? "" : "s"}`,
+    details: `Event ${body.approved ? "approved (locked)" : "approval revoked (unlocked)"} by Manager`,
   });
-  return NextResponse.json({ ok: true, approved: body.approved, bookingIds });
+  return NextResponse.json({ ok: true, approved: body.approved, eventKey });
 }

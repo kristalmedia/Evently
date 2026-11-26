@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { lockedResponse } from "@/lib/event-lock";
+import { eventKeyOrError, lockedResponse } from "@/lib/event-lock";
 import { canEditSalesBlocks } from "@/lib/kotg-permissions";
 import {
   getOrCreateShadowEvent,
@@ -45,7 +45,15 @@ export async function PUT(
   }
 
   const { bookingId } = await params;
-  const locked = lockedResponse(bookingId);
+
+  const resolved = await eventKeyOrError(bookingId);
+
+  if (resolved.error) return resolved.error;
+
+  const eventKey = resolved.eventKey;
+
+  const locked = lockedResponse(eventKey);
+
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
@@ -60,7 +68,7 @@ export async function PUT(
     return NextResponse.json({ error: "bodies must be an array" }, { status: 400 });
   }
 
-  const shadow = getOrCreateShadowEvent(bookingId);
+  const shadow = getOrCreateShadowEvent(eventKey);
   const existingBodies = shadow.authorityApproval?.bodies ?? [];
   const existingDocsById = new Map<string, AuthorityDocumentRef>();
   for (const b of existingBodies) for (const d of b.documents) existingDocsById.set(d.id, d);
@@ -115,8 +123,8 @@ export async function PUT(
     bodies: sanitizedBodies,
   };
 
-  const updated = setAuthorityApproval(bookingId, approval, user.id);
-  logAudit({
+  const updated = await setAuthorityApproval(eventKey, approval, user.id);
+  await logAudit({
     kind: "STATUS_CHANGED",
     actor: user,
     eventId: bookingId,
