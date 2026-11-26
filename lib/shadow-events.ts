@@ -385,9 +385,27 @@ export function shadowMakeId(prefix: string): string {
  *  team occasionally deletes bookings; we shouldn't hold orphan Evently
  *  state indefinitely. */
 export function purgeMissingShadowEvents(activeBookingIds: Set<string>): number {
+  // An empty Sheet response (API hiccup, filtered view, wrong range) must
+  // never be read as "every booking was deleted" — that used to wipe
+  // every roster in one page load.
+  if (activeBookingIds.size === 0) return 0;
   const s = store();
   let removed = 0;
-  for (const id of s.keys()) {
+  for (const [id, rec] of s) {
+    // Only garbage-collect EMPTY records. Anything people actually
+    // entered (rosters, HR ticks, approval, Sales blocks) is kept even if
+    // the booking disappears from the Sheet.
+    const hasData =
+      Object.values(rec.rosterByDept ?? {}).some(
+        (r) => !!r && (r.slots.length > 0 || r.staff.length > 0),
+      ) ||
+      Object.keys(rec.hr?.mealTicks ?? {}).length > 0 ||
+      (rec.hr?.overtime?.length ?? 0) > 0 ||
+      !!rec.approval ||
+      !!rec.authorityApproval ||
+      !!rec.games ||
+      !!rec.inventoryDates;
+    if (hasData) continue;
     if (!activeBookingIds.has(id)) {
       s.delete(id);
       removed += 1;
