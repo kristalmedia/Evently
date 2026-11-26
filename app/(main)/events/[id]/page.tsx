@@ -410,7 +410,11 @@ export default async function EventDetailPage({
                 </span>
               )}
             </div>
-            <DeptCompletionGrid shadow={shadow} departments={allDepartments} />
+            <DeptCompletionGrid
+              shadow={shadow}
+              departments={allDepartments}
+              resolveDepts={new Set(toResolve.map((i) => i.department))}
+            />
             {showSubmit && (
               <div className="flex justify-end pt-1">
                 <SubmitForApprovalButton
@@ -783,9 +787,13 @@ export default async function EventDetailPage({
 function DeptCompletionGrid({
   shadow,
   departments,
+  resolveDepts,
 }: {
   shadow: import("@/lib/shadow-events-types").ShadowEventRecord;
   departments: string[];
+  /** Departments with unresolved "Items to resolve" (Pending Resolve) —
+   *  shown red, never green, until their items are marked resolved. */
+  resolveDepts: Set<string>;
 }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
@@ -805,7 +813,15 @@ function DeptCompletionGrid({
           <CompletionChip
             key={k}
             label={k}
-            state={completed ? "done" : started ? "in-progress" : "not-started"}
+            state={
+              resolveDepts.has(k)
+                ? "resolve"
+                : completed
+                  ? "done"
+                  : started
+                    ? "in-progress"
+                    : "not-started"
+            }
           />
         );
       })}
@@ -818,23 +834,26 @@ function CompletionChip({
   state,
 }: {
   label: string;
-  state: "not-started" | "in-progress" | "done" | "locked";
+  state: "not-started" | "in-progress" | "done" | "locked" | "resolve";
 }) {
   const cls =
-    state === "done"
+    state === "resolve"
+      ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/40"
+      : state === "done"
       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
       : state === "in-progress"
       ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30"
       : state === "locked"
       ? "bg-muted text-muted-foreground border-border"
       : "bg-secondary text-foreground/70 border-border";
-  const icon = state === "done" ? "✓" : state === "in-progress" ? "…" : state === "locked" ? "🔒" : "○";
+  const icon = state === "resolve" ? "!" : state === "done" ? "✓" : state === "in-progress" ? "…" : state === "locked" ? "🔒" : "○";
   return (
     <div
       className={`rounded-md border px-2.5 py-1.5 text-xs flex items-center gap-2 ${cls}`}
     >
       <span className="font-mono">{icon}</span>
       <span className="truncate">{label}</span>
+      {state === "resolve" && <span className="ml-auto shrink-0 text-[0.65rem]">To resolve</span>}
     </div>
   );
 }
