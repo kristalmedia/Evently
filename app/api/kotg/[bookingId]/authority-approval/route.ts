@@ -45,15 +45,10 @@ export async function PUT(
   }
 
   const { bookingId } = await params;
-
   const resolved = await eventKeyOrError(bookingId);
-
   if (resolved.error) return resolved.error;
-
   const eventKey = resolved.eventKey;
-
   const locked = lockedResponse(eventKey);
-
   if (locked) return locked;
 
   const body = (await req.json().catch(() => ({}))) as {
