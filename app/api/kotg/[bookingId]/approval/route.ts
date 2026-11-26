@@ -17,8 +17,8 @@ import { getKotgBookingsWithClients } from "@/lib/google-sheets";
 import { kotgDisplayTitle } from "@/lib/kotg-projection";
 import {
   allDeptRostersDone,
+  isDeptRosterDone,
   resolveItemOptions,
-  SALES_DEPARTMENT,
   stageOf,
   type ApprovalActor,
   type EventApprovalWorkflow,
@@ -43,13 +43,19 @@ import type { Notification, User } from "@/lib/types";
  *   { action: "resolve", itemKey }
  *                             An Admin of the item's department (or Super
  *                             Admin) marks one item resolved; it locks again.
+ *   { action: "submitDept", department }
+ *                             That department's Admin (or Super Admin), once
+ *                             all its items are resolved and its card is
+ *                             green, submits its part. When the last
+ *                             responsible department submits → PENDING_FIRST,
+ *                             First Approvers notified.
  *   { action: "revoke" }      Either approver on FULLY_APPROVED → DRAFT
  *                             (unlocked), as the old Manager "Revoke".
  *
  * Notifications are in-app only for now (email is switched off).
  */
 
-type Action = "submit" | "accept" | "reject" | "resolve" | "revoke";
+type Action = "submit" | "accept" | "reject" | "resolve" | "submitDept" | "revoke";
 
 function err(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
@@ -104,9 +110,10 @@ export async function POST(
     reason?: unknown;
     itemKeys?: unknown;
     itemKey?: unknown;
+    department?: unknown;
   };
   const action = body.action as Action;
-  if (!["submit", "accept", "reject", "resolve", "revoke"].includes(action)) {
+  if (!["submit", "accept", "reject", "resolve", "submitDept", "revoke"].includes(action)) {
     return err("Unknown action.", 400);
   }
 
@@ -137,12 +144,10 @@ export async function POST(
       if (!canSubmitForApproval(user)) {
         return err("Only Sales Admins and Super Admins can submit an event for approval.", 403);
       }
-      const unresolved = current.rejection?.items.filter((i) => !i.resolved) ?? [];
-      const canResubmit = stage === "PENDING_RESOLVE" && unresolved.length === 0;
-      if (stage !== "DRAFT" && !canResubmit) {
+      if (stage !== "DRAFT") {
         return err(
           stage === "PENDING_RESOLVE"
-            ? "Every item to resolve must be marked resolved before resubmitting."
+            ? "This event is Pending Resolve — each responsible department submits its own part."
             : "This event has already been submitted for approval.",
           409,
         );
@@ -302,13 +307,57 @@ export async function POST(
         history: [...current.history, { action: "ITEM_RESOLVED", by: me, note: item.label }],
       };
       audit = `Resolved "${item.label}"`;
-      if (items.every((i) => i.resolved)) {
-        queue([current.submitted?.userId, ...adminsOf(SALES_DEPARTMENT)], user.id, {
-          kind: "EVENT_UPDATED",
-          title: `Ready to resubmit: ${eventName}`,
-          body: "Every item the approver sent back has been resolved. Submit the event for approval again.",
+      break;
+    }
+
+    case "submitDept": {
+      if (stage !== "PENDING_RESOLVE" || !current.rejection) {
+        return err("This event has no items to resolve.", 409);
+      }
+      const dept = typeof body.department === "string" ? body.department : "";
+      const deptItems = current.rejection.items.filter((i) => i.department === dept);
+      if (deptItems.length === 0) return err(`${dept || "That department"} has no items to resolve.`, 400);
+      if (!canWriteDepartment(user, dept)) {
+        return err(`Only ${dept} Admins can submit ${dept}'s part.`, 403);
+      }
+      if (current.rejection.submittedDepts?.[dept]) return err(`${dept} has already submitted.`, 409);
+      if (deptItems.some((i) => !i.resolved)) {
+        return err(`Mark every ${dept} item resolved before submitting.`, 409);
+      }
+      if (!isDeptRosterDone(shadow.rosterByDept[dept])) {
+        return err(`The ${dept} roster must be marked complete (green card) before submitting.`, 409);
+      }
+      const submittedDepts = { ...(current.rejection.submittedDepts ?? {}), [dept]: me };
+      const allIn = Array.from(new Set(current.rejection.items.map((i) => i.department))).every(
+        (d) => submittedDepts[d],
+      );
+      const history = [...current.history, { action: "DEPT_SUBMITTED" as const, by: me, note: dept }];
+      if (allIn) {
+        next = {
+          ...current,
+          stage: "PENDING_FIRST",
+          firstApproval: undefined,
+          secondApproval: undefined,
+          rejection: { ...current.rejection, submittedDepts },
+          history: [...history, { action: "SUBMITTED", by: me, note: "Resubmitted after resolving" }],
+        };
+        audit = `${dept} submitted its resolved items — all departments in, resubmitted for approval`;
+        queue(withRole("FIRST_APPROVER"), user.id, {
+          kind: "APPROVAL_REQUEST",
+          title: `Approval requested (resubmitted): ${eventName}`,
+          body: `Every department has resolved the items sent back (${current.rejection.items.map((i) => i.label).join(", ")}). Please review the changes and provide the first approval.`,
+          approverStage: "FIRST_APPROVER",
           ...link,
         });
+        queue([current.submitted?.userId], user.id, {
+          kind: "EVENT_UPDATED",
+          title: `Resubmitted for approval: ${eventName}`,
+          body: "Every responsible department resolved its items. The event is back with the First Approver.",
+          ...link,
+        });
+      } else {
+        next = { ...current, rejection: { ...current.rejection, submittedDepts }, history };
+        audit = `${dept} submitted its resolved items for approval`;
       }
       break;
     }

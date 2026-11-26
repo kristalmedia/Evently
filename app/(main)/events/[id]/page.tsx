@@ -31,6 +31,9 @@ import {
 import {
   allDeptRostersDone,
   APPROVAL_STAGE_LABEL,
+  deptItemsResolved,
+  isDeptRosterDone,
+  pendingResolveDepts,
   isFullyLocked,
   isWritableUnderApproval,
   resolveItemOptions,
@@ -252,7 +255,17 @@ export default async function EventDetailPage({
   const showSubmit =
     canSubmitForApproval(user) &&
     allDeptsGreen &&
-    (approvalStage === "DRAFT" || (approvalStage === "PENDING_RESOLVE" && toResolve.length === 0));
+    approvalStage === "DRAFT";
+  // Pending Resolve: departments still to submit their part (cards stay red
+  // until they do), and the ones this viewer can submit for.
+  const waitingDepts = pendingResolveDepts(workflow);
+  const deptSubmissions = waitingDepts
+    .filter((d) => canWriteDepartment(user, d))
+    .map((d) => {
+      const rosterDone = isDeptRosterDone(shadow.rosterByDept[d]);
+      const itemsResolved = deptItemsResolved(workflow, d);
+      return { department: d, rosterDone, itemsResolved, ready: rosterDone && itemsResolved };
+    });
   const approvalControls =
     approverTurn || canRevoke ? (
       <>
@@ -384,6 +397,7 @@ export default async function EventDetailPage({
           resolvableKeys={workflow.rejection.items
             .filter((i) => !i.resolved && canWriteDepartment(user, i.department))
             .map((i) => i.key)}
+          deptSubmissions={deptSubmissions}
         />
       )}
 
@@ -413,15 +427,11 @@ export default async function EventDetailPage({
             <DeptCompletionGrid
               shadow={shadow}
               departments={allDepartments}
-              resolveDepts={new Set(toResolve.map((i) => i.department))}
+              resolveDepts={new Set(waitingDepts)}
             />
             {showSubmit && (
               <div className="flex justify-end pt-1">
-                <SubmitForApprovalButton
-                  bookingId={bookingId}
-                  eventName={eventName}
-                  resubmit={approvalStage === "PENDING_RESOLVE"}
-                />
+                <SubmitForApprovalButton bookingId={bookingId} eventName={eventName} />
               </div>
             )}
           </CardContent>

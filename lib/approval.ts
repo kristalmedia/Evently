@@ -15,8 +15,10 @@ import type { EventStatus } from "./types";
  *   PENDING_RESOLVE     An approver rejected, with a reason and the items to
  *                       resolve. Only those items unlock, and only for their
  *                       responsible department. Each item is marked
- *                       resolved; once all are, the event can be submitted
- *                       again (back to the First Approver).
+ *                       resolved; then each responsible department's Admin
+ *                       submits their part for approval. When every
+ *                       responsible department has submitted, the event goes
+ *                       back to the First Approver (PENDING_FIRST).
  */
 export type ApprovalStage =
   | "DRAFT"
@@ -46,6 +48,9 @@ export interface ApprovalRejection {
   reason: string;
   items: ResolveItem[];
   by: ApprovalActor;
+  /** Responsible departments that have resolved their items and submitted
+   *  for approval again, by department name. */
+  submittedDepts?: Record<string, ApprovalActor>;
 }
 
 export type ApprovalHistoryAction =
@@ -54,6 +59,7 @@ export type ApprovalHistoryAction =
   | "SECOND_APPROVED"
   | "REJECTED"
   | "ITEM_RESOLVED"
+  | "DEPT_SUBMITTED"
   | "REVOKED";
 
 export interface ApprovalHistoryEntry {
@@ -165,4 +171,21 @@ export function allDeptRostersDone(
   departments: string[],
 ): boolean {
   return departments.length > 0 && departments.every((d) => isDeptRosterDone(rosterByDept[d]));
+}
+
+/** Responsible departments of the current rejection, in item order. */
+export function responsibleDepts(wf: EventApprovalWorkflow | undefined | null): string[] {
+  if (stageOf(wf) !== "PENDING_RESOLVE") return [];
+  return Array.from(new Set(wf?.rejection?.items.map((i) => i.department) ?? []));
+}
+
+/** Responsible departments that haven't submitted their part yet. */
+export function pendingResolveDepts(wf: EventApprovalWorkflow | undefined | null): string[] {
+  const done = wf?.rejection?.submittedDepts ?? {};
+  return responsibleDepts(wf).filter((d) => !done[d]);
+}
+
+/** Every item of this department is resolved. */
+export function deptItemsResolved(wf: EventApprovalWorkflow | undefined | null, dept: string): boolean {
+  return !!wf?.rejection?.items.filter((i) => i.department === dept).every((i) => i.resolved);
 }

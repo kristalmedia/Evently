@@ -37,7 +37,10 @@ import type { ApprovalRejection, ResolveItem } from "@/lib/approval";
  *                            for a Reason and the Items to resolve.
  *   RevokeApprovalButton     Approvers, on a Fully Approved event.
  *   ResolveItemsPanel        Pending Resolve: the reason and the items, each
- *                            with "Mark resolved" for its department.
+ *                            with "Mark resolved" for its department, then
+ *                            "Submit for approval" per responsible
+ *                            department. The last department to submit
+ *                            sends the event back to the First Approver.
  *
  * The server (/api/kotg/[bookingId]/approval) enforces every rule.
  */
@@ -57,11 +60,9 @@ async function postApproval(bookingId: string, payload: Record<string, unknown>)
 export function SubmitForApprovalButton({
   bookingId,
   eventName,
-  resubmit = false,
 }: {
   bookingId: string;
   eventName: string;
-  resubmit?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -85,7 +86,7 @@ export function SubmitForApprovalButton({
     <>
       <Button type="button" variant="accent" size="sm" className="gap-1.5" onClick={() => setOpen(true)}>
         <Send className="h-3.5 w-3.5" />
-        {resubmit ? "Resubmit for approval" : "Submit for approval"}
+        Submit for approval
       </Button>
       <Dialog open={open} onOpenChange={(v) => !busy && setOpen(v)}>
         <DialogContent className="max-w-md">
@@ -322,19 +323,44 @@ export function RevokeApprovalButton({
   );
 }
 
+export interface DeptSubmission {
+  department: string;
+  ready: boolean;
+  rosterDone: boolean;
+  itemsResolved: boolean;
+}
+
 export function ResolveItemsPanel({
   bookingId,
   rejection,
   resolvableKeys,
+  deptSubmissions,
 }: {
   bookingId: string;
   rejection: ApprovalRejection;
   /** Item keys the viewer may mark resolved (their department). */
   resolvableKeys: string[];
+  /** Responsible departments the viewer can submit for (not yet submitted). */
+  deptSubmissions: DeptSubmission[];
 }) {
   const router = useRouter();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const canResolve = new Set(resolvableKeys);
+  const submitted = rejection.submittedDepts ?? {};
+  const departments = Array.from(new Set(rejection.items.map((i) => i.department)));
+
+  async function submitDept(department: string) {
+    setBusyKey("dept:" + department);
+    try {
+      await postApproval(bookingId, { action: "submitDept", department });
+      toast.success(`${department} submitted for approval.`, { position: "bottom-center" });
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   async function resolve(item: ResolveItem) {
     setBusyKey(item.key);
@@ -358,7 +384,9 @@ export function ResolveItemsPanel({
         </div>
         <div className="text-xs text-muted-foreground">
           {new Date(rejection.by.at).toLocaleString("en-GB")}. Only the items below are
-          unlocked, for their department. Mark each one resolved when it&apos;s fixed.
+          unlocked, for their department. Mark each one resolved when it&apos;s fixed,
+          then submit your department&apos;s part for approval. The event goes back to
+          the First Approver once every department has submitted.
         </div>
       </div>
       <div className="rounded-md border-l-2 border-rose-500/60 bg-background/60 p-2.5 text-sm whitespace-pre-wrap">
@@ -403,6 +431,38 @@ export function ResolveItemsPanel({
           </li>
         ))}
       </ul>
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        <span className="mr-auto text-xs text-muted-foreground">
+          {departments
+            .map((d) => (submitted[d] ? `${d}: submitted by ${submitted[d].name}` : `${d}: not submitted`))
+            .join(" · ")}
+        </span>
+        {deptSubmissions.map((d) => (
+          <Button
+            key={d.department}
+            type="button"
+            size="sm"
+            variant="accent"
+            className="gap-1.5"
+            disabled={!d.ready || busyKey !== null}
+            title={
+              !d.itemsResolved
+                ? `Mark every ${d.department} item resolved first`
+                : !d.rosterDone
+                  ? `Mark the ${d.department} roster complete first`
+                  : undefined
+            }
+            onClick={() => submitDept(d.department)}
+          >
+            <Send className="h-3.5 w-3.5" />
+            {busyKey === "dept:" + d.department
+              ? "Submitting…"
+              : deptSubmissions.length > 1
+                ? `Submit for approval — ${d.department}`
+                : "Submit for approval"}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }
