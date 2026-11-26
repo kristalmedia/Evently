@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { eventKeyOf } from "@/lib/kotg-client";
+import { addOneDayISO, eventKeyOf } from "@/lib/kotg-client";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
@@ -155,6 +155,17 @@ export default async function EventDetailPage({
   const latestEnd = normalizedEnds.length
     ? normalizedEnds.sort().reverse()[0]
     : null;
+
+  // Every day of the event (first start → last end), one roster box each.
+  // Capped at 92 days so a mistyped Sheet date can't render hundreds of
+  // boxes. A missing end means a single-day event; no start means TBC.
+  const eventDates: string[] = [];
+  if (earliestStart) {
+    const last = latestEnd && latestEnd >= earliestStart ? latestEnd : earliestStart;
+    for (let d = earliestStart; d <= last && eventDates.length < 92; d = addOneDayISO(d)) {
+      eventDates.push(d);
+    }
+  }
 
   // Event name: prefer the joined Events-tab EventName; fall back to
   // the service/package title so legacy rows without an EventID still
@@ -540,6 +551,7 @@ export default async function EventDetailPage({
                       bookingId={bookingId}
                       deptKey={deptKey}
                       initial={initial}
+                      dates={eventDates}
                       readOnly={!editable}
                     />
                   );

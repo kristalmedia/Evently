@@ -2,53 +2,54 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
+import { CalendarDays, CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDirectoryUsers } from "@/hooks/use-directory-users";
-import type {
-  DeptRoster,
-  ShadowDeptKey,
-} from "@/lib/shadow-events-types";
+import type { DeptRoster, ShadowDeptKey } from "@/lib/shadow-events-types";
 import type { RosterSlot } from "@/lib/types";
 import { apiPath } from "@/lib/api-path";
+import { formatDate } from "@/lib/utils";
 
 function makeSlotId(): string {
   return `slot_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /**
- * Per-department roster block editor. The current user's department
- * determines which block appears — Managers only see their own. HR gets
- * this in read-only mode across every dept once HR_UNLOCKED (rendered
- * via `readOnly` prop from the parent).
+ * One department's roster card on the event page.
  *
- * Save Draft vs Mark complete are separate actions:
- *   - Save Draft: persists edits without publishing — status stays
- *     "DRAFT", eventlyStatus is untouched, and nobody is notified.
- *   - Mark complete: same PUT with completed:true, which flips status to
- *     "PUBLISHED" and (when the last dept flips) advances the workflow
- *     to HR_UNLOCKED.
+ * Layout: one box per event day ("Date 1 · Mon, 1 Dec 2026", "Date 2 …"),
+ * built from the `dates` prop (every day from the event's first start to its
+ * last end). Each box holds that day's shifts — Start, End, Staff, Delete —
+ * and its own "Add shift" button. The shift's date is implied by the box, so
+ * there is no date field on the row.
  *
- * Editing is gated ENTIRELY by the `readOnly` prop (server-side
- * permission — see canEditDept in lib/kotg-permissions.ts), not by
- * whether the block is already completed. Managers can keep editing —
- * and re-saving — their own dept's roster even after marking it
- * complete or after the event is fully Confirmed; that's the point of
- * the "edit at any stage" rule.
+ * Shifts saved on a day that is no longer inside the event's range (e.g. the
+ * Sheet dates moved) are still shown in an extra box labelled with their date,
+ * so nothing silently disappears.
+ *
+ * The Staff picker lists only users whose department is this card's
+ * department. A shift already assigned to someone outside the department
+ * keeps showing that person so the existing assignment stays visible.
+ *
+ * Save Draft / Mark complete send the whole card to the roster API; editing is
+ * gated by `readOnly` (department rules + approval lock, computed server-side).
  */
 export function DeptRosterEditor({
   bookingId,
   deptKey,
   initial,
+  dates,
   readOnly = false,
 }: {
   bookingId: string;
   deptKey: ShadowDeptKey;
   initial: DeptRoster;
+  /** Every event day, YYYY-MM-DD, in order. Empty when the dates are TBC. */
+  dates: string[];
   readOnly?: boolean;
 }) {
   const router = useRouter();
@@ -56,30 +57,31 @@ export function DeptRosterEditor({
   const [busy, setBusy] = useState(false);
   const { users } = useDirectoryUsers();
 
-  // Suggest this department's own users first in the picker; everyone
-  // else follows so cross-department borrowing still works.
-  const sortedUsers = useMemo(() => {
-    const own = deptKey;
-    return [...users].sort((a, b) => {
-      const aOwn = a.department === own ? 0 : 1;
-      const bOwn = b.department === own ? 0 : 1;
-      if (aOwn !== bOwn) return aOwn - bOwn;
-      return a.fullName.localeCompare(b.fullName);
-    });
-    // deptKey never changes during the editor's lifetime; users identity
-    // is the only real dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [users, deptKey]);
+  // Only this department's staff.
+  const deptUsers = useMemo(
+    () =>
+      users
+        .filter((u) => u.department === deptKey)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    [users, deptKey],
+  );
 
-  function addSlot() {
+  // Event days first (numbered), then any extra day that still has shifts.
+  const days = useMemo(() => {
+    const inRange = new Set(dates);
+    const extra = Array.from(
+      new Set(slots.map((s) => s.date).filter((d) => d && !inRange.has(d))),
+    ).sort();
+    return [
+      ...dates.map((date, i) => ({ date, label: `Date ${i + 1}`, extra: false })),
+      ...extra.map((date) => ({ date, label: "Outside event dates", extra: true })),
+    ];
+  }, [dates, slots]);
+
+  function addSlot(date: string) {
     setSlots((prev) => [
       ...prev,
-      {
-        id: makeSlotId(),
-        date: new Date().toISOString().slice(0, 10),
-        start: "09:00",
-        end: "17:00",
-      },
+      { id: makeSlotId(), date, start: "09:00", end: "17:00" },
     ]);
   }
 
@@ -101,9 +103,6 @@ export function DeptRosterEditor({
           deptKey,
           roster: {
             slots,
-            // Staff-lines stay untouched for now — pivot spec focused on
-            // the slot list; the shape is preserved on the server-side
-            // read but not edited here.
             staff: initial.staff,
             completed: complete ? true : initial.completed,
           },
@@ -111,9 +110,7 @@ export function DeptRosterEditor({
       });
       if (!res.ok) throw new Error((await res.json()).error ?? "Failed");
       toast.success(
-        complete
-          ? `${deptKey} roster marked complete`
-          : `${deptKey} roster saved as draft`,
+        complete ? `${deptKey} roster marked complete` : `${deptKey} roster saved as draft`,
         { position: "bottom-center" },
       );
       router.refresh();
@@ -144,102 +141,122 @@ export function DeptRosterEditor({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {slots.length === 0 ? (
+        {days.length === 0 && (
           <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-            No shifts yet.{" "}
-            {readOnly
-              ? "The department manager hasn't added any."
-              : "Click Add shift to start."}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {slots.map((s) => (
-              <div
-                key={s.id}
-                // `min-w-0` on the grid + the select cell is what lets
-                // the select actually shrink inside the 1fr column —
-                // without it, its widest option would force the row
-                // wider than the card. `overflow-hidden` on the row
-                // wrapper is the belt-and-braces so a very long option
-                // name still can't blow the container out.
-                className="grid gap-2 grid-cols-1 sm:grid-cols-[9rem_6rem_6rem_minmax(0,1fr)_auto] items-center rounded-md border p-2 min-w-0 overflow-hidden"
-              >
-                <Input
-                  type="date"
-                  value={s.date}
-                  onChange={(e) => updateSlot(s.id, { date: e.target.value })}
-                  disabled={readOnly}
-                />
-                <Input
-                  type="time"
-                  value={s.start}
-                  onChange={(e) => updateSlot(s.id, { start: e.target.value })}
-                  disabled={readOnly}
-                />
-                <Input
-                  type="time"
-                  value={s.end}
-                  onChange={(e) => updateSlot(s.id, { end: e.target.value })}
-                  disabled={readOnly}
-                />
-                {/* Native select over the directory. `w-full min-w-0
-                    max-w-full` + text-ellipsis on the select itself
-                    caps its rendered width and truncates the visible
-                    option label. */}
-                <select
-                  className="h-9 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm truncate"
-                  value={s.staffUserId ?? ""}
-                  onChange={(e) => updateSlot(s.id, { staffUserId: e.target.value })}
-                  disabled={readOnly}
-                  // `title` shows the full "Name · Department" on hover
-                  // even when the visible label is truncated.
-                  title={
-                    sortedUsers.find((u) => u.id === s.staffUserId)?.fullName ??
-                    (s.staffUserId || undefined)
-                  }
-                >
-                  <option value="">— select staff —</option>
-                  {sortedUsers.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.fullName} · {u.department}
-                    </option>
-                  ))}
-                  {/* Legacy free-text values from before this rework
-                      will not match any user id; surface them so they
-                      don't silently disappear. */}
-                  {s.staffUserId &&
-                    !sortedUsers.some((u) => u.id === s.staffUserId) && (
-                      <option value={s.staffUserId}>
-                        (unresolved) {s.staffUserId}
-                      </option>
-                    )}
-                </select>
-                {!readOnly && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => removeSlot(s.id)}
-                    aria-label="Remove shift"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                  </Button>
-                )}
-              </div>
-            ))}
+            Event dates are TBC in the Magnet sheet — shifts can be added once
+            the start and end dates are set.
           </div>
         )}
+
+        {days.map((day) => {
+          const daySlots = slots.filter((s) => s.date === day.date);
+          return (
+            <div
+              key={day.date}
+              className={`rounded-lg border p-3 space-y-2 ${day.extra ? "border-amber-500/40" : ""}`}
+            >
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <CalendarDays className="h-3.5 w-3.5 text-accent" />
+                <span>{day.label}</span>
+                <span className="text-muted-foreground font-normal">
+                  · {formatDate(day.date, { weekday: "short", timeZone: "UTC" })}
+                </span>
+              </div>
+
+              {daySlots.length === 0 ? (
+                <div className="text-xs text-muted-foreground">
+                  No shifts on this day.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {daySlots.map((s) => {
+                    const assigned = s.staffUserId
+                      ? users.find((u) => u.id === s.staffUserId)
+                      : undefined;
+                    const outsideDept =
+                      !!s.staffUserId && !deptUsers.some((u) => u.id === s.staffUserId);
+                    return (
+                      <div
+                        key={s.id}
+                        className="grid gap-2 grid-cols-1 sm:grid-cols-[6.5rem_6.5rem_minmax(0,1fr)_auto] items-center min-w-0 overflow-hidden"
+                      >
+                        <Input
+                          type="time"
+                          value={s.start}
+                          onChange={(e) => updateSlot(s.id, { start: e.target.value })}
+                          disabled={readOnly}
+                          aria-label="Start time"
+                        />
+                        <Input
+                          type="time"
+                          value={s.end}
+                          onChange={(e) => updateSlot(s.id, { end: e.target.value })}
+                          disabled={readOnly}
+                          aria-label="End time"
+                        />
+                        <select
+                          className="h-9 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm truncate"
+                          value={s.staffUserId ?? ""}
+                          onChange={(e) => updateSlot(s.id, { staffUserId: e.target.value })}
+                          disabled={readOnly}
+                          aria-label="Staff"
+                          title={assigned?.fullName ?? (s.staffUserId || undefined)}
+                        >
+                          <option value="">— select staff —</option>
+                          {deptUsers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.fullName}
+                            </option>
+                          ))}
+                          {outsideDept && (
+                            <option value={s.staffUserId}>
+                              {assigned
+                                ? `${assigned.fullName} (${assigned.department})`
+                                : `(unresolved) ${s.staffUserId}`}
+                            </option>
+                          )}
+                        </select>
+                        {!readOnly && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => removeSlot(s.id)}
+                            aria-label="Remove shift"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!readOnly && !day.extra && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => addSlot(day.date)}
+                  disabled={busy}
+                  className="gap-1.5"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add shift
+                </Button>
+              )}
+            </div>
+          );
+        })}
+
+        {!readOnly && deptUsers.length === 0 && users.length > 0 && (
+          <div className="text-xs text-amber-700 dark:text-amber-400">
+            No users are assigned to the {deptKey} department yet — assign
+            them on the Users page to pick them here.
+          </div>
+        )}
+
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={addSlot}
-              disabled={busy}
-              className="gap-1.5"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add shift
-            </Button>
             <div className="ml-auto flex items-center gap-2">
               <Button
                 variant="outline"
