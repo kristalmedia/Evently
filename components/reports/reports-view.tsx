@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
 import { toast } from "sonner";
 
@@ -294,12 +295,15 @@ export function ReportsView({
                 {showBudget && (
                   <TableHead className="text-right">Est. total (BND)</TableHead>
                 )}
+                <TableHead className="w-[1%] text-right print:hidden">
+                  <span className="sr-only">Print</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={showBudget ? 7 : 6} className="text-center py-12 text-muted-foreground">
+                  <TableCell colSpan={showBudget ? 8 : 7} className="text-center py-12 text-muted-foreground">
                     Nothing to show.
                   </TableCell>
                 </TableRow>
@@ -332,6 +336,19 @@ export function ReportsView({
                         {r.estCostBND != null ? formatBND(r.estCostBND) : "—"}
                       </TableCell>
                     )}
+                    <TableCell className="text-right print:hidden">
+                      <Button asChild variant="outline" size="sm" className="h-8 gap-1.5">
+                        <Link
+                          href={`/events/${encodeURIComponent(r.id)}?print=1`}
+                          target="_blank"
+                          rel="noopener"
+                          title={"Print the event sheet for " + r.title}
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Print
+                        </Link>
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 ))
               )}

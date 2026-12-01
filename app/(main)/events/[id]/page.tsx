@@ -99,6 +99,7 @@ import {
 import { formatBND, formatDate } from "@/lib/utils";
 import { PrintReportHeader } from "@/components/reports/print-report-header";
 import { PrintButton } from "@/components/shared/print-button";
+import { AutoPrint } from "@/components/shared/auto-print";
 
 const EVENTLY_STATUS_LABEL: Record<ShadowEventEventlyStatus, string> = {
   ACTIVE: "Active — awaiting Managers",
@@ -113,11 +114,14 @@ const EVENTLY_STATUS_LABEL: Record<ShadowEventEventlyStatus, string> = {
 
 export default async function EventDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ print?: string }>;
 }) {
   const { user } = await requireSession();
   const { id: bookingId } = await params;
+  const autoPrint = (await searchParams)?.print === "1";
 
   // The event id is now the Sheet BookingID — look it up in the live
   // KOTG bookings feed. Missing → notFound.
@@ -335,6 +339,7 @@ export default async function EventDetailPage({
 
   return (
     <div className="print-event space-y-8 print:space-y-5">
+      {autoPrint && <AutoPrint />}
       <PrintReportHeader
         eyebrow={"Event sheet · " + (kotg.booking.QuotationNumber || bookingId)}
         title={eventName}
