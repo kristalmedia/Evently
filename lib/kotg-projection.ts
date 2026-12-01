@@ -166,7 +166,10 @@ export function mapKotgBookingToEventStatus(
   // still says. Sales sometimes forgets to flip "Active" → "Completed"
   // after the event ends; the dashboard needs to reflect real calendar
   // time, not the stale cell.
-  if (isEndDateInPast(rawEndDate)) return "COMPLETED";
+  // DEV ONLY: NEXT_PUBLIC_EVENTLY_SHOW_PAST_EVENTS=1 skips the auto-complete
+  // so past bookings stay manageable (Events list, editing, approval).
+  if (process.env.NEXT_PUBLIC_EVENTLY_SHOW_PAST_EVENTS !== "1" && isEndDateInPast(rawEndDate))
+    return "COMPLETED";
   const approvalStatus = approvalStage ? APPROVAL_STAGE_STATUS[approvalStage] : undefined;
   if (approvalStatus) return approvalStatus;
 
