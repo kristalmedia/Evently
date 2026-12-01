@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import { FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
 import { toast } from "sonner";
 
@@ -29,6 +28,7 @@ import { Callsign } from "@/components/shared/broadcast-marks";
 import { EVENT_STATUSES } from "@/lib/constants";
 import { formatBND } from "@/lib/utils";
 import { PrintReportHeader } from "./print-report-header";
+import { PrintEventButton } from "./print-event-button";
 import type { EventClassification, EventPriority, EventStatus } from "@/lib/types";
 
 export interface ReportRow {
@@ -337,17 +337,7 @@ export function ReportsView({
                       </TableCell>
                     )}
                     <TableCell className="text-right print:hidden">
-                      <Button asChild variant="outline" size="sm" className="h-8 gap-1.5">
-                        <Link
-                          href={`/events/${encodeURIComponent(r.id)}?print=1`}
-                          target="_blank"
-                          rel="noopener"
-                          title={"Print the event sheet for " + r.title}
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          Print
-                        </Link>
-                      </Button>
+                      <PrintEventButton bookingId={r.id} title={r.title} />
                     </TableCell>
                   </TableRow>
                 ))

@@ -641,7 +641,7 @@ export default async function EventDetailPage({
           return (
             <div className="space-y-4">
               <h2 className="text-lg font-semibold">Department rosters</h2>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid gap-4 lg:grid-cols-2 print:grid-cols-1">
                 {visibleDepts.map((deptKey) => {
                   const initial =
                     shadow.rosterByDept[deptKey] ?? {
@@ -900,7 +900,7 @@ function QuickFact({
   value: string;
 }) {
   return (
-    <div className="rounded-xl border bg-card p-4 space-y-2">
+    <div className="rounded-xl border bg-card p-4 space-y-2 print:border-t-4 print:border-t-[#2f6fe4] print:bg-[#2f6fe4]/[0.05] print:p-3">
       <div className="flex items-center gap-2 text-muted-foreground">
         <Icon className="h-3.5 w-3.5" />
         <span className="callsign">{label}</span>

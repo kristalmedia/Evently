@@ -5,6 +5,7 @@ const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElemen
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
+      data-card=""
       className={cn(
         "rounded-xl border bg-card text-card-foreground shadow-sm",
         className
@@ -19,6 +20,7 @@ const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDiv
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
+      data-card-header=""
       className={cn("flex flex-col space-y-1.5 p-6", className)}
       {...props}
     />
@@ -30,6 +32,7 @@ const CardTitle = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivE
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
+      data-card-title=""
       className={cn(
         "font-semibold leading-none tracking-tight text-base",
         className

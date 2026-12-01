@@ -198,8 +198,68 @@
   /* Event sheet: turn the live editors into a clean read-out. Action
      buttons go; checkboxes / switches / select values stay; inputs keep
      their value with a hairline box; nothing scrolls or clips. */
+  /* Nothing on paper may clip: scroll boxes open up, truncated text
+     wraps instead of ending in "…". */
+  .overflow-auto,
+  .overflow-x-auto,
+  .overflow-y-auto {
+    overflow: visible !important;
+  }
+  .truncate {
+    overflow: visible !important;
+    white-space: normal !important;
+    text-overflow: clip !important;
+  }
+  .min-h-screen {
+    min-height: 0 !important;
+  }
+
   .print-event {
     font-size: 10pt;
+  }
+
+  /* Event sheet cards: white panel, blue top rule, tinted title strip. */
+  .print-event [data-card] {
+    border: 1px solid #d5dde8 !important;
+    border-top: 3px solid #2f6fe4 !important;
+    border-radius: 10px !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    break-inside: avoid;
+  }
+  .print-event [data-card-header] {
+    background: linear-gradient(90deg, #eaf1fc, #f7f9fc) !important;
+    border-bottom: 1px solid #e3e9f1;
+    padding: 9px 14px !important;
+    border-radius: 7px 7px 0 0;
+  }
+  .print-event [data-card-header] + * {
+    padding: 12px 14px !important;
+  }
+  .print-event [data-card-title] {
+    color: #0b2a4a !important;
+    font-size: 10.5pt !important;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .print-event [data-card-title] svg {
+    color: #2f6fe4 !important;
+  }
+  .print-event h2 {
+    color: #0b2a4a;
+    font-size: 12pt;
+    font-weight: 700;
+    border-left: 4px solid #2f6fe4;
+    padding-left: 8px;
+    break-after: avoid;
+  }
+  .print-event .callsign {
+    color: #2f6fe4 !important;
+  }
+  .print-event input[type="time"]::-webkit-calendar-picker-indicator {
+    display: none;
   }
   .print-event button:not([role="checkbox"]):not([role="switch"]):not([role="combobox"]):not([aria-pressed]) {
     display: none !important;
