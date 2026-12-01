@@ -206,6 +206,7 @@ export function AuthorityApprovalEditor({
               size="sm"
               className="rounded-none h-8 px-4"
               onClick={() => setRequiredWithGuard(false)}
+              aria-pressed={!required}
               disabled={busy}
             >
               No
@@ -216,6 +217,7 @@ export function AuthorityApprovalEditor({
               size="sm"
               className="rounded-none h-8 px-4 border-l"
               onClick={() => setRequiredWithGuard(true)}
+              aria-pressed={required}
               disabled={busy}
             >
               Yes

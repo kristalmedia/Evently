@@ -6,8 +6,11 @@ import { KristalMark } from "@/components/layout/kristal-mark";
 export function PrintReportHeader({
   title,
   facts,
+  eyebrow = "Report",
 }: {
   title: string;
+  /** Small caps line above the title (e.g. "Report", a quotation no). */
+  eyebrow?: string;
   facts: (string | false | null | undefined)[];
 }) {
   const printed = new Date().toLocaleString("en-GB", {
@@ -31,7 +34,7 @@ export function PrintReportHeader({
         </div>
         <div className="text-right leading-tight">
           <div className="text-[0.6rem] font-mono uppercase tracking-[0.25em] text-sky-200">
-            Report
+            {eyebrow}
           </div>
           <div className="text-2xl font-bold tracking-tight">{title}</div>
           <div className="mt-0.5 text-[0.7rem] text-sky-100">Printed {printed}</div>

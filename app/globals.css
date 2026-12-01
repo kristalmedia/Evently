@@ -194,4 +194,65 @@
     padding-top: 6px;
     padding-bottom: 6px;
   }
+
+  /* Event sheet: turn the live editors into a clean read-out. Action
+     buttons go; checkboxes / switches / select values stay; inputs keep
+     their value with a hairline box; nothing scrolls or clips. */
+  .print-event {
+    font-size: 10pt;
+  }
+  .print-event button:not([role="checkbox"]):not([role="switch"]):not([role="combobox"]):not([aria-pressed]) {
+    display: none !important;
+  }
+  .print-event button:disabled,
+  .print-event input:disabled,
+  .print-event select:disabled,
+  .print-event textarea:disabled {
+    opacity: 1 !important;
+  }
+  .print-event select {
+    appearance: none;
+    border-color: #cbd5e1 !important;
+    background: transparent !important;
+  }
+  .print-event [role="combobox"] {
+    border-color: #cbd5e1 !important;
+    background: transparent !important;
+  }
+  .print-event [role="combobox"] svg {
+    display: none;
+  }
+  .print-event input,
+  .print-event textarea {
+    border-color: #cbd5e1 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  .print-event input::placeholder,
+  .print-event textarea::placeholder {
+    color: transparent !important;
+  }
+  .print-event .overflow-x-auto,
+  .print-event .overflow-auto,
+  .print-event .overflow-hidden {
+    overflow: visible !important;
+  }
+  .print-event .shadow,
+  .print-event .shadow-sm {
+    box-shadow: none !important;
+  }
+  .print-event h2,
+  .print-event h3,
+  .print-event [class*="CardHeader"] {
+    break-after: avoid;
+  }
+  .print-event table thead tr {
+    background: #0b2a4a !important;
+  }
+  .print-event table thead th {
+    color: #fff !important;
+  }
+  .print-event table tbody tr:nth-child(even) {
+    background: #f2f6fb !important;
+  }
 }

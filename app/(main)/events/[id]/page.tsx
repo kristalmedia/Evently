@@ -97,6 +97,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBND, formatDate } from "@/lib/utils";
+import { PrintReportHeader } from "@/components/reports/print-report-header";
+import { PrintButton } from "@/components/shared/print-button";
 
 const EVENTLY_STATUS_LABEL: Record<ShadowEventEventlyStatus, string> = {
   ACTIVE: "Active — awaiting Managers",
@@ -332,8 +334,20 @@ export default async function EventDetailPage({
   const inventoryRecord = getEventInventory(eventKey);
 
   return (
-    <div className="space-y-8">
-      <div>
+    <div className="print-event space-y-8 print:space-y-5">
+      <PrintReportHeader
+        eyebrow={"Event sheet · " + (kotg.booking.QuotationNumber || bookingId)}
+        title={eventName}
+        facts={[
+          EVENT_STATUSES.find((s) => s.value === status)?.label ?? status,
+          (earliestStart ? formatDate(earliestStart) : "TBC") +
+            (latestEnd && latestEnd !== earliestStart ? " \u2192 " + formatDate(latestEnd) : ""),
+          "Venue: " + (kotg.booking.LocationDetails || "TBC"),
+          "Client: " + kotgOrganizerLabel(kotg),
+        ]}
+      />
+
+      <div className="print:hidden">
         <Button asChild variant="ghost" size="sm" className="gap-1 -ml-3">
           <Link href="/events">
             <ArrowLeft className="h-3.5 w-3.5" /> Back to events
@@ -341,11 +355,13 @@ export default async function EventDetailPage({
         </Button>
       </div>
 
+      <div className="print:hidden">
       <PageHeader
         eyebrow={kotg.booking.QuotationNumber || bookingId}
         title={eventName}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <PrintButton />
             {row.isLive && <OnAirPill />}
             <StatusBadge status={status} />
             <span className="rounded-md border px-2 py-0.5 text-[0.65rem] font-mono uppercase tracking-widest text-muted-foreground">
@@ -355,6 +371,7 @@ export default async function EventDetailPage({
           </div>
         }
       />
+      </div>
 
       {locked && workflow && (
         <div
@@ -442,7 +459,7 @@ export default async function EventDetailPage({
           End span the full group when multiple bookings share this
           EventID. Venue and Client come from the representative row
           the URL targets. */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4">
         <QuickFact
           icon={CalendarClock}
           label="Start"
@@ -465,7 +482,7 @@ export default async function EventDetailPage({
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2 print:grid-cols-2 print:gap-4">
         {/* Booking details from the Sheet */}
         <Card>
           <CardHeader>
@@ -779,7 +796,7 @@ export default async function EventDetailPage({
       })()}
 
       {approvalControls && (
-        <div className="flex items-center justify-end gap-3 border-t pt-4">
+        <div className="flex items-center justify-end gap-3 border-t pt-4 print:hidden">
           <span className="text-xs text-muted-foreground">
             {approverTurn ? "Reviewed everything above?" : "This event is fully approved and locked."}
           </span>
