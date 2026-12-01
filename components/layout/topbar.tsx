@@ -11,7 +11,7 @@ import { TEST_LOGIN_ENABLED } from "@/lib/test-login";
 
 export function Topbar() {
   return (
-    <header className="sticky top-0 z-40 flex h-16 items-center gap-2 sm:gap-3 border-b bg-card/80 backdrop-blur px-3 sm:px-4 md:px-6">
+    <header className="print:hidden sticky top-0 z-40 flex h-16 items-center gap-2 sm:gap-3 border-b bg-card/80 backdrop-blur px-3 sm:px-4 md:px-6">
       <MobileNav />
       <div className="relative w-full max-w-md hidden sm:block">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />

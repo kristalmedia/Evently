@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download, FileSpreadsheet, FileText, Search } from "lucide-react";
+import { FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -218,7 +218,17 @@ export function ReportsView({
   return (
     <div className="space-y-6">
       {/* Summary tiles */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="hidden print:block">
+        <div className="text-lg font-semibold">Event analytics</div>
+        <div className="text-xs text-muted-foreground">
+          Printed {new Date().toLocaleString("en-GB")} · {filtered.length} events
+          {status !== "ALL" &&
+            " · Status: " + (EVENT_STATUSES.find((s) => s.value === status)?.label ?? status)}
+          {q.trim() && " · Search: \u201c" + q.trim() + "\u201d"}
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4 print:gap-2">
         <SummaryTile label="Events" value={summary.total} />
         <SummaryTile label="Live now" value={summary.live} tone="onair" />
         <SummaryTile label="Upcoming" value={summary.upcoming} tone="accent" />
@@ -226,7 +236,7 @@ export function ReportsView({
       </div>
 
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center print:hidden">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -250,6 +260,10 @@ export function ReportsView({
           </SelectContent>
         </Select>
         <div className="ml-auto flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-2">
+            <Printer className="h-3.5 w-3.5" />
+            Print
+          </Button>
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-2">
             <FileSpreadsheet className="h-3.5 w-3.5" />
             Export CSV
@@ -262,17 +276,18 @@ export function ReportsView({
       </div>
 
       {/* Data table */}
-      <Card>
+      <Card className="print:border-0 print:shadow-none">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto print:overflow-visible">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Event</TableHead>
-                <TableHead className="hidden md:table-cell">Venue</TableHead>
-                <TableHead className="hidden lg:table-cell">Start</TableHead>
+                <TableHead className="hidden md:table-cell print:table-cell">Venue</TableHead>
+                <TableHead className="hidden lg:table-cell print:table-cell">Start</TableHead>
+                <TableHead className="hidden print:table-cell">End</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="hidden sm:table-cell">Priority</TableHead>
+                <TableHead className="hidden sm:table-cell print:table-cell">Priority</TableHead>
                 {showBudget && (
                   <TableHead className="text-right">Est. total (BND)</TableHead>
                 )}
@@ -281,7 +296,7 @@ export function ReportsView({
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={showBudget ? 6 : 5} className="text-center py-12 text-muted-foreground">
+                  <TableCell colSpan={showBudget ? 7 : 6} className="text-center py-12 text-muted-foreground">
                     Nothing to show.
                   </TableCell>
                 </TableRow>
@@ -294,16 +309,19 @@ export function ReportsView({
                         <Callsign value={r.refNo} />
                       </div>
                     </TableCell>
-                    <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
+                    <TableCell className="hidden md:table-cell print:table-cell text-sm text-muted-foreground">
                       {r.venue}
                     </TableCell>
-                    <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
+                    <TableCell className="hidden lg:table-cell print:table-cell text-sm text-muted-foreground">
                       {r.startDate}
+                    </TableCell>
+                    <TableCell className="hidden print:table-cell text-sm text-muted-foreground">
+                      {r.endDate}
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={r.status} />
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell">
+                    <TableCell className="hidden sm:table-cell print:table-cell">
                       <PriorityBadge priority={r.priority} />
                     </TableCell>
                     {showBudget && (
@@ -339,7 +357,7 @@ function SummaryTile({
         ? "text-onair"
         : "text-foreground";
   return (
-    <div className="rounded-xl border bg-card p-5 space-y-2">
+    <div className="rounded-xl border bg-card p-5 space-y-2 print:p-3 print:break-inside-avoid">
       <div className="callsign">{label}</div>
       <div className={`text-3xl font-semibold tracking-tight ${cls}`}>
         {value}

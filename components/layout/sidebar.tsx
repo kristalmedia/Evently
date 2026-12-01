@@ -61,7 +61,7 @@ export function Sidebar() {
 
   return (
     <>
-      <aside className="hidden md:flex h-screen w-64 shrink-0 flex-col border-r bg-card sticky top-0">
+      <aside className="print:hidden hidden md:flex h-screen w-64 shrink-0 flex-col border-r bg-card sticky top-0">
         <div className="flex items-center h-16 px-5 border-b">
           <Link href="/dashboard" className="flex items-center">
             <KristalWordmark />

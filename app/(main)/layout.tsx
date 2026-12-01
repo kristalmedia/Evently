@@ -6,6 +6,7 @@ import { Topbar } from "@/components/layout/topbar";
 import { SessionHydrator } from "@/components/auth/session-hydrator";
 import { BroadcastToastPoller } from "@/components/layout/broadcast-toast-poller";
 import { OnboardingModal } from "@/components/onboarding/onboarding-modal";
+import { PrintLightTheme } from "@/components/layout/print-light-theme";
 
 export default async function MainLayout({
   children,
@@ -20,11 +21,12 @@ export default async function MainLayout({
       <SessionHydrator user={session.user} />
       <BroadcastToastPoller />
       <OnboardingModal />
+      <PrintLightTheme />
       <div className="flex min-h-screen">
         <Sidebar />
         <div className="flex-1 flex flex-col min-w-0">
           <Topbar />
-          <main className="flex-1 p-3 sm:p-4 md:p-8 min-w-0">{children}</main>
+          <main className="flex-1 p-3 sm:p-4 md:p-8 min-w-0 print:p-0">{children}</main>
         </div>
       </div>
     </TooltipProvider>

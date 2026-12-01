@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BarChart3, FileSpreadsheet, FileText, History } from "lucide-react";
+import { BarChart3, FileSpreadsheet, FileText, History, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -55,7 +55,7 @@ export function ReportsWithAudit({
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 border-b">
+      <div className="flex gap-2 border-b print:hidden">
         <TabButton
           active={tab === "events"}
           icon={<BarChart3 className="h-3.5 w-3.5" />}
@@ -178,11 +178,15 @@ function AuditLog({ entries }: { entries: AuditEntry[] }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between print:hidden">
         <div className="text-sm text-muted-foreground">
           Every event action, approval, denial, and user edit — captured in order.
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-2">
+            <Printer className="h-3.5 w-3.5" />
+            Print
+          </Button>
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-2">
             <FileSpreadsheet className="h-3.5 w-3.5" />
             Export CSV
@@ -194,16 +198,23 @@ function AuditLog({ entries }: { entries: AuditEntry[] }) {
         </div>
       </div>
 
-      <Card>
+      <div className="hidden print:block">
+        <div className="text-lg font-semibold">Audit log</div>
+        <div className="text-xs text-muted-foreground">
+          Printed {new Date().toLocaleString("en-GB")} · {entries.length} entries
+        </div>
+      </div>
+
+      <Card className="print:border-0 print:shadow-none">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto print:overflow-visible">
             <Table>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[170px]">Timestamp</TableHead>
                 <TableHead className="w-[160px]">Kind</TableHead>
                 <TableHead>Actor</TableHead>
-                <TableHead className="hidden md:table-cell">Event ref</TableHead>
+                <TableHead className="hidden md:table-cell print:table-cell">Event ref</TableHead>
                 <TableHead>Details</TableHead>
               </TableRow>
             </TableHeader>
@@ -232,7 +243,7 @@ function AuditLog({ entries }: { entries: AuditEntry[] }) {
                         {e.actorEmail}
                       </div>
                     </TableCell>
-                    <TableCell className="hidden md:table-cell">
+                    <TableCell className="hidden md:table-cell print:table-cell">
                       {e.eventRefNo ? <Callsign value={e.eventRefNo} /> : "—"}
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">

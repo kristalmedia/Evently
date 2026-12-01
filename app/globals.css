@@ -130,3 +130,28 @@
 .fc .fc-button-primary:not(:disabled):active {
   @apply bg-primary text-primary-foreground border-primary;
 }
+
+/* Print: light, chrome-free pages (sidebar / topbar carry print:hidden).
+   The dark class is dropped during printing by <PrintLightTheme />. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr {
+    break-inside: avoid;
+  }
+  nextjs-portal,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+}
