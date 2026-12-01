@@ -154,4 +154,44 @@
   [data-sonner-toaster] {
     display: none !important;
   }
+
+  /* Branded page footer (Chromium / Edge print margin boxes). */
+  @page {
+    @bottom-left {
+      content: "Kristal Media \00B7  Evently";
+      font: 600 8pt system-ui, sans-serif;
+      color: #0b2a4a;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font: 8pt system-ui, sans-serif;
+      color: #64748b;
+    }
+  }
+
+  /* Report tables: navy header, zebra rows. */
+  .print-table {
+    border: 1px solid #d5dde8;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .print-table thead tr {
+    background: #0b2a4a !important;
+  }
+  .print-table thead th {
+    color: #fff !important;
+    font-size: 8pt;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .print-table tbody tr:nth-child(even) {
+    background: #f2f6fb !important;
+  }
+  .print-table tbody tr {
+    border-color: #e3e9f1 !important;
+  }
+  .print-table td {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
 }

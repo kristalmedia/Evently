@@ -27,6 +27,7 @@ import { PriorityBadge } from "@/components/shared/priority-badge";
 import { Callsign } from "@/components/shared/broadcast-marks";
 import { EVENT_STATUSES } from "@/lib/constants";
 import { formatBND } from "@/lib/utils";
+import { PrintReportHeader } from "./print-report-header";
 import type { EventClassification, EventPriority, EventStatus } from "@/lib/types";
 
 export interface ReportRow {
@@ -218,15 +219,17 @@ export function ReportsView({
   return (
     <div className="space-y-6">
       {/* Summary tiles */}
-      <div className="hidden print:block">
-        <div className="text-lg font-semibold">Event analytics</div>
-        <div className="text-xs text-muted-foreground">
-          Printed {new Date().toLocaleString("en-GB")} · {filtered.length} events
-          {status !== "ALL" &&
-            " · Status: " + (EVENT_STATUSES.find((s) => s.value === status)?.label ?? status)}
-          {q.trim() && " · Search: \u201c" + q.trim() + "\u201d"}
-        </div>
-      </div>
+      <PrintReportHeader
+        title="Event Analytics"
+        facts={[
+          filtered.length + (filtered.length === 1 ? " event" : " events"),
+          status === "ALL"
+            ? "All statuses"
+            : "Status: " + (EVENT_STATUSES.find((s) => s.value === status)?.label ?? status),
+          q.trim() && "Search: \u201c" + q.trim() + "\u201d",
+          showBudget && "Budget figures in BND",
+        ]}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4 print:gap-2">
         <SummaryTile label="Events" value={summary.total} />
@@ -279,7 +282,7 @@ export function ReportsView({
       <Card className="print:border-0 print:shadow-none">
         <CardContent className="p-0">
           <div className="overflow-x-auto print:overflow-visible">
-          <Table>
+          <Table className="print-table">
             <TableHeader>
               <TableRow>
                 <TableHead>Event</TableHead>
@@ -356,10 +359,17 @@ function SummaryTile({
       : tone === "onair"
         ? "text-onair"
         : "text-foreground";
+  // Paper: tinted tile with a coloured top rule per tone.
+  const printCls =
+    tone === "accent"
+      ? "print:border-t-[#2f6fe4] print:bg-[#2f6fe4]/[0.06]"
+      : tone === "onair"
+        ? "print:border-t-rose-500 print:bg-rose-500/[0.06]"
+        : "print:border-t-[#0b2a4a] print:bg-slate-500/[0.05]";
   return (
-    <div className="rounded-xl border bg-card p-5 space-y-2 print:p-3 print:break-inside-avoid">
+    <div className={`rounded-xl border bg-card p-5 space-y-2 print:p-3 print:border-t-4 print:break-inside-avoid ${printCls}`}>
       <div className="callsign">{label}</div>
-      <div className={`text-3xl font-semibold tracking-tight ${cls}`}>
+      <div className={`text-3xl font-semibold tracking-tight print:text-4xl ${cls}`}>
         {value}
       </div>
     </div>

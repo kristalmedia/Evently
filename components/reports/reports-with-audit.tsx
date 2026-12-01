@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ReportsView, type ReportRow } from "./reports-view";
+import { PrintReportHeader } from "./print-report-header";
 import { Callsign } from "@/components/shared/broadcast-marks";
 import { formatDateTime } from "@/lib/utils";
 import { toast } from "sonner";
@@ -198,17 +199,15 @@ function AuditLog({ entries }: { entries: AuditEntry[] }) {
         </div>
       </div>
 
-      <div className="hidden print:block">
-        <div className="text-lg font-semibold">Audit log</div>
-        <div className="text-xs text-muted-foreground">
-          Printed {new Date().toLocaleString("en-GB")} · {entries.length} entries
-        </div>
-      </div>
+      <PrintReportHeader
+        title="Audit Log"
+        facts={[entries.length + (entries.length === 1 ? " entry" : " entries"), "Newest first"]}
+      />
 
       <Card className="print:border-0 print:shadow-none">
         <CardContent className="p-0">
           <div className="overflow-x-auto print:overflow-visible">
-            <Table>
+            <Table className="print-table">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[170px]">Timestamp</TableHead>

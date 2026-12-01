@@ -78,11 +78,13 @@ export default async function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        eyebrow="Analytics"
-        title="Reports"
-        description="KOTG booking analytics and audit log. Export any tab to CSV or PDF."
-      />
+      <div className="print:hidden">
+        <PageHeader
+          eyebrow="Analytics"
+          title="Reports"
+          description="KOTG booking analytics and audit log. Export any tab to CSV or PDF."
+        />
+      </div>
       <ReportsWithAudit
         rows={rows}
         showBudget={showBudget}
