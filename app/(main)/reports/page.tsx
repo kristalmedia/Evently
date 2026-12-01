@@ -52,7 +52,7 @@ export default async function ReportsPage() {
     const base: ReportRow = {
       id: b.booking.BookingID,
       refNo: b.booking.QuotationNumber || b.booking.BookingID,
-      title: kotgDisplayTitle(b),
+      title: b.event?.EventName?.trim() || kotgDisplayTitle(b),
       venue: b.booking.LocationDetails || "TBC",
       category: inferKotgCategory(b),
       startDate: formatDate(b.booking.StartDate),
