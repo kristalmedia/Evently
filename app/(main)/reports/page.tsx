@@ -29,7 +29,8 @@ export default async function ReportsPage() {
   try {
     const raw = await getKotgBookingsWithClients();
     reconcileKotgBookings(raw);
-    bookings = filterVisibleBookings(raw);
+    // Only bookings linked to a Magnet event (EventID set).
+    bookings = filterVisibleBookings(raw).filter((b) => b.booking.EventID?.trim());
   } catch {
     bookings = [];
   }
