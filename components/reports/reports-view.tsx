@@ -30,6 +30,7 @@ import { EVENT_STATUSES } from "@/lib/constants";
 import { formatBND } from "@/lib/utils";
 import { PrintReportHeader } from "./print-report-header";
 import { PrintEventButton } from "./print-event-button";
+import { DownloadEventButton } from "./download-event-button";
 import type { EventClassification, EventPriority, EventStatus } from "@/lib/types";
 
 export interface ReportRow {
@@ -312,8 +313,14 @@ export function ReportsView({
                 filtered.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>
-                      <div className="space-y-1">
-                        <div className="font-medium">{r.title}</div>
+                      <div className="flex flex-col gap-1 items-start">
+                        <Link
+                          href={`/reports/${encodeURIComponent(r.id)}`}
+                          className="font-medium hover:text-primary hover:underline underline-offset-4 print:no-underline"
+                          title={"Open the event report for " + r.title}
+                        >
+                          {r.title}
+                        </Link>
                         <Callsign value={r.refNo} />
                       </div>
                     </TableCell>
@@ -345,6 +352,7 @@ export function ReportsView({
                             View
                           </Link>
                         </Button>
+                        <DownloadEventButton bookingId={r.id} title={r.title} />
                         <PrintEventButton bookingId={r.id} title={r.title} />
                       </div>
                     </TableCell>
