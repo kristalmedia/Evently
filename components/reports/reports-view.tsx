@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
+import Link from "next/link";
+import { Eye, FileSpreadsheet, FileText, Printer, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -296,7 +297,7 @@ export function ReportsView({
                   <TableHead className="text-right">Est. total (BND)</TableHead>
                 )}
                 <TableHead className="w-[1%] text-right print:hidden">
-                  <span className="sr-only">Print</span>
+                  <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -337,7 +338,15 @@ export function ReportsView({
                       </TableCell>
                     )}
                     <TableCell className="text-right print:hidden">
-                      <PrintEventButton bookingId={r.id} title={r.title} />
+                      <div className="flex items-center justify-end gap-2">
+                        <Button asChild variant="outline" size="sm" className="h-8 gap-1.5">
+                          <Link href={`/reports/${encodeURIComponent(r.id)}`} title={"View the event report for " + r.title}>
+                            <Eye className="h-3.5 w-3.5" />
+                            View
+                          </Link>
+                        </Button>
+                        <PrintEventButton bookingId={r.id} title={r.title} />
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))

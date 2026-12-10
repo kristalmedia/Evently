@@ -7,7 +7,10 @@ export function PrintReportHeader({
   title,
   facts,
   eyebrow = "Report",
+  screen = false,
 }: {
+  /** Also show on screen (default: paper only). */
+  screen?: boolean;
   title: string;
   /** Small caps line above the title (e.g. "Report", a quotation no). */
   eyebrow?: string;
@@ -21,7 +24,7 @@ export function PrintReportHeader({
     minute: "2-digit",
   });
   return (
-    <div className="hidden print:block print:break-inside-avoid">
+    <div className={(screen ? "block" : "hidden print:block") + " print:break-inside-avoid"}>
       <div className="flex items-center justify-between rounded-lg bg-[#0b2a4a] px-5 py-4 text-white">
         <div className="flex items-center gap-3">
           <KristalMark className="h-9 w-9 text-sky-300" />

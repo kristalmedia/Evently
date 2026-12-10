@@ -155,6 +155,15 @@
     display: none !important;
   }
 
+  /* Event report pages print portrait (named page). */
+  .event-report {
+    page: event-report;
+  }
+  @page event-report {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
   /* Branded page footer (Chromium / Edge print margin boxes). */
   @page {
     @bottom-left {
