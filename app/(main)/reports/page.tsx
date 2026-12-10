@@ -13,6 +13,7 @@ import {
   inferKotgCategory,
   kotgDisplayTitle,
   mapKotgBookingToEventStatus,
+  normalizeSheetDate,
   sumShadowBudget,
 } from "@/lib/kotg-projection";
 import { getShadowEvent } from "@/lib/shadow-events";
@@ -38,26 +39,49 @@ export default async function ReportsPage() {
   // Server-side projection — omit financial fields entirely if user isn't
   // authorised. Sheet booking + shadow record are the source of truth;
   // there's no more Section-5-staff / Section-6-costs to sum from.
-  const rows: ReportRow[] = bookings.map((b) => {
-    const shadow = getShadowEvent(eventKeyOf(b));
-    const status = mapKotgBookingToEventStatus(
-      b.booking.Status,
-      shadow?.eventlyStatus,
-      b.booking.EndDate,
-      stageOf(shadow?.approvalWorkflow),
+  // One row per EVENT, not per booking: Sales often books one service per
+  // day under the same Magnet EventID. Bookings are grouped on EventID;
+  // the row spans the earliest start to the latest end, and links to the
+  // earliest booking (the event page shows the whole group). Rosters,
+  // approval and budget live on the shared per-event record, so they are
+  // counted once.
+  const groups = new Map<string, KotgBookingWithClient[]>();
+  for (const b of bookings) {
+    const key = eventKeyOf(b);
+    const list = groups.get(key);
+    if (list) list.push(b);
+    else groups.set(key, [b]);
+  }
+  const dateKey = (raw: string | undefined) => normalizeSheetDate(raw) ?? "";
+
+  const rows: ReportRow[] = [...groups.entries()].map(([key, group]) => {
+    const sorted = [...group].sort((x, y) =>
+      dateKey(x.booking.StartDate).localeCompare(dateKey(y.booking.StartDate)),
     );
-    // Attendance headcount lives on none of the new records — the Sheet
-    // doesn't carry it and the shadow store's minimum viable slice omits
-    // debrief-time counters. Left null pending a future Debrief-on-shadow
-    // pass; the reports table already renders "—" for null.
+    const b = sorted[0];
+    const shadow = getShadowEvent(key);
+    const stage = stageOf(shadow?.approvalWorkflow);
+    const statuses = sorted.map((g) =>
+      mapKotgBookingToEventStatus(g.booking.Status, shadow?.eventlyStatus, g.booking.EndDate, stage),
+    );
+    // The event is only Completed once every day of it is.
+    const status = statuses.find((st) => st !== "COMPLETED") ?? statuses[0];
+    const starts = sorted.map((g) => dateKey(g.booking.StartDate)).filter(Boolean);
+    const ends = sorted.map((g) => dateKey(g.booking.EndDate || g.booking.StartDate)).filter(Boolean);
+    const minStart = starts.sort()[0];
+    const maxEnd = ends.sort()[ends.length - 1];
+    const refs = [...new Set(sorted.map((g) => g.booking.QuotationNumber).filter(Boolean))];
+    const venues = [...new Set(sorted.map((g) => g.booking.LocationDetails).filter(Boolean))];
+    // Attendance headcount lives on none of the new records — left null;
+    // the reports table renders "—".
     const base: ReportRow = {
       id: b.booking.BookingID,
-      refNo: b.booking.QuotationNumber || b.booking.BookingID,
-      title: b.event?.EventName?.trim() || kotgDisplayTitle(b),
-      venue: b.booking.LocationDetails || "TBC",
+      refNo: refs.join(", ") || b.booking.BookingID,
+      title: sorted.find((g) => g.event?.EventName?.trim())?.event?.EventName?.trim() || kotgDisplayTitle(b),
+      venue: venues.join(", ") || "TBC",
       category: inferKotgCategory(b),
-      startDate: formatDate(b.booking.StartDate),
-      endDate: formatDate(b.booking.EndDate),
+      startDate: formatDate(minStart || b.booking.StartDate),
+      endDate: formatDate(maxEnd || b.booking.EndDate),
       status,
       priority: "MEDIUM",
       // Every Sheet booking is a paid engagement — the Sheet is the Sales
