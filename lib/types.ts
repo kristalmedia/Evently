@@ -518,7 +518,8 @@ export type AuditKind =
   | "USER_INVITED"
   | "ATTACHMENT_UPLOADED"
   | "ATTACHMENT_DOWNLOADED"
-  | "ATTACHMENT_DELETED";
+  | "ATTACHMENT_DELETED"
+  | "SETTINGS_CHANGED";
 
 export interface AuditEntry {
   id: string;

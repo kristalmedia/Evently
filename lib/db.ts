@@ -216,4 +216,20 @@ export const MIGRATIONS: { id: number; sql: string }[] = [
       CREATE INDEX notifications_recipient ON notifications (recipient_user_id, created_at DESC);
     `,
   },
+  {
+    // Settings → Notifications (who gets each alert, email on/off) and the
+    // Magnet events Evently has already seen, for "New event created".
+    id: 6,
+    sql: `
+      CREATE TABLE app_settings (
+        key         TEXT PRIMARY KEY,
+        data        JSONB NOT NULL,
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE TABLE seen_magnet_events (
+        event_id       TEXT PRIMARY KEY,
+        first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];

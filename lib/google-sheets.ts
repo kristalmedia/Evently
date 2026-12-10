@@ -189,6 +189,24 @@ export async function getKotgBookingsWithClients(opts?: {
   }));
 
   cacheHolder.__kristal_kotg_cache = { data: joined, fetchedAt: Date.now() };
+
+  // "New event created" alert (Settings → Notifications): one per EventID
+  // not seen before. Fire-and-forget; never blocks or breaks the fetch.
+  const firstByEvent = new Map<string, { eventId: string; bookingId: string; name: string }>();
+  for (const j of joined) {
+    const id = j.booking.EventID?.trim();
+    if (id && !firstByEvent.has(id)) {
+      firstByEvent.set(id, {
+        eventId: id,
+        bookingId: j.booking.BookingID,
+        name: j.event?.EventName?.trim() || id,
+      });
+    }
+  }
+  void import("./notification-settings")
+    .then((m) => m.detectNewMagnetEvents(Array.from(firstByEvent.values())))
+    .catch(() => {});
+
   return joined;
 }
 

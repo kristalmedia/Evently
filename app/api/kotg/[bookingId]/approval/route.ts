@@ -25,6 +25,8 @@ import {
   type ResolveItem,
 } from "@/lib/approval";
 import type { Notification, User } from "@/lib/types";
+import { alertRecipients, emailAlert } from "@/lib/notification-settings";
+import type { AlertAction } from "@/lib/notification-rules";
 
 /**
  * POST — two-stage approval workflow (lib/approval.ts). Body:
@@ -52,7 +54,11 @@ import type { Notification, User } from "@/lib/types";
  *   { action: "revoke" }      Either approver on FULLY_APPROVED → DRAFT
  *                             (unlocked), as the old Manager "Revoke".
  *
- * Notifications are in-app only for now (email is switched off).
+ * Who is notified follows Settings → Notifications (lib/notification-
+ * settings.ts); the person who submitted the event (and, once fully
+ * approved, the 1st Approver who approved it) are always kept informed.
+ * Email only goes out when the action's Email box is ticked AND
+ * EMAIL_NOTIFICATIONS_ENABLED is on.
  */
 
 type Action = "submit" | "accept" | "reject" | "resolve" | "submitDept" | "revoke";
@@ -61,29 +67,34 @@ function err(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
-function activeUsersWhere(pred: (u: User) => boolean): User[] {
-  return getAllUsers().filter((u) => u.status === "active" && pred(u));
-}
+type NotifyInput = Omit<Notification, "id" | "createdAt" | "recipientUserId">;
 
-function withRole(role: RuleRole): User[] {
-  return activeUsersWhere((u) => ruleRoleOf(u) === role);
-}
-
-function adminsOf(department: string): User[] {
-  return activeUsersWhere((u) => ruleRoleOf(u) === "ADMIN" && u.department === department);
-}
-
+/** In-app notification to each recipient not already notified in this
+ *  request (`sent`), then the alert's email when its Email box is ticked. */
 async function notify(
+  sent: Set<string>,
   recipients: Array<User | string | undefined>,
   except: string,
-  input: Omit<Notification, "id" | "createdAt" | "recipientUserId">,
+  input: NotifyInput,
+  alert?: AlertAction,
 ) {
-  const ids = new Set<string>();
+  const byId = new Map(getAllUsers().map((u) => [u.id, u]));
+  const users: User[] = [];
   for (const r of recipients) {
     const id = typeof r === "string" ? r : r?.id;
-    if (id && id !== except) ids.add(id);
+    if (!id || id === except || sent.has(id)) continue;
+    sent.add(id);
+    const u = typeof r === "string" ? byId.get(id) : r;
+    await pushNotificationTo(id, input);
+    if (u) users.push(u);
   }
-  for (const id of ids) await pushNotificationTo(id, input);
+  if (alert) await emailAlert(alert, users, input);
+}
+
+/** Split an alert's recipients: those whose role acts on it next get the
+ *  request message, everyone else the FYI. */
+function splitByRole(users: User[], role: RuleRole): [User[], User[]] {
+  return [users.filter((u) => ruleRoleOf(u) === role), users.filter((u) => ruleRoleOf(u) !== role)];
 }
 
 async function eventNameFor(bookingId: string): Promise<string> {
@@ -135,8 +146,33 @@ export async function POST(
   let audit: string;
   // Notifications go out only after the new stage is saved.
   const outbox: Array<() => Promise<void>> = [];
-  const queue = (...args: Parameters<typeof notify>) => {
-    outbox.push(() => notify(...args));
+  const sent = new Set<string>();
+  const queue = (
+    recipients: Array<User | string | undefined>,
+    except: string,
+    input: NotifyInput,
+    alert?: AlertAction,
+  ) => {
+    outbox.push(() => notify(sent, recipients, except, input, alert));
+  };
+  /** "Pending Approval" alert (submit, or resubmit after Pending Resolve). */
+  const queuePendingApproval = (requestBody: string, resubmitted: boolean) => {
+    const [approvers, others] = splitByRole(alertRecipients("PENDING_APPROVAL"), "FIRST_APPROVER");
+    queue(approvers, user.id, {
+      kind: "APPROVAL_REQUEST",
+      title: `Approval requested${resubmitted ? " (resubmitted)" : ""}: ${eventName}`,
+      body: requestBody,
+      approverStage: "FIRST_APPROVER",
+      ...link,
+    }, "PENDING_APPROVAL");
+    queue(others, user.id, {
+      kind: "EVENT_UPDATED",
+      title: `Pending approval: ${eventName}`,
+      body: resubmitted
+        ? "Every responsible department resolved its items. The event is back with the 1st Approver."
+        : `${user.fullName} submitted this event for approval. It's now with the 1st Approver.`,
+      ...link,
+    }, "PENDING_APPROVAL");
   };
 
   switch (action) {
@@ -164,13 +200,10 @@ export async function POST(
         history: [...current.history, { action: "SUBMITTED", by: me }],
       };
       audit = "Submitted for approval";
-      queue(withRole("FIRST_APPROVER"), user.id, {
-        kind: "APPROVAL_REQUEST",
-        title: `Approval requested: ${eventName}`,
-        body: `${user.fullName} submitted this event for approval. Please review it and provide the first approval.`,
-        approverStage: "FIRST_APPROVER",
-        ...link,
-      });
+      queuePendingApproval(
+        `${user.fullName} submitted this event for approval. Please review it and provide the first approval.`,
+        false,
+      );
       break;
     }
 
@@ -198,19 +231,20 @@ export async function POST(
             history: [...current.history, { action: "FIRST_APPROVED", by: me }],
           };
           audit = "First approval accepted — Partially Approved";
-          queue(withRole("SECOND_APPROVER"), user.id, {
+          const [second, others] = splitByRole(alertRecipients("PARTIALLY_APPROVED"), "SECOND_APPROVER");
+          queue(second, user.id, {
             kind: "APPROVAL_REQUEST",
             title: `Second approval needed: ${eventName}`,
             body: `${user.fullName} gave the first approval. Please review the event and provide the second approval.`,
             approverStage: "SECOND_APPROVER",
             ...link,
-          });
-          queue([current.submitted?.userId], user.id, {
+          }, "PARTIALLY_APPROVED");
+          queue([...others, current.submitted?.userId], user.id, {
             kind: "APPROVAL_GRANTED",
             title: `Partially approved: ${eventName}`,
             body: `${user.fullName} gave the first approval. It's now with the Second Approver.`,
             ...link,
-          });
+          }, "PARTIALLY_APPROVED");
         } else {
           next = {
             ...current,
@@ -219,12 +253,17 @@ export async function POST(
             history: [...current.history, { action: "SECOND_APPROVED", by: me }],
           };
           audit = "Second approval accepted — Fully Approved";
-          queue([current.submitted?.userId, current.firstApproval?.userId], user.id, {
-            kind: "APPROVAL_GRANTED",
-            title: `Fully approved: ${eventName}`,
-            body: `${user.fullName} gave the second approval. The event is fully approved and locked.`,
-            ...link,
-          });
+          queue(
+            [...alertRecipients("FULLY_APPROVED"), current.submitted?.userId, current.firstApproval?.userId],
+            user.id,
+            {
+              kind: "APPROVAL_GRANTED",
+              title: `Fully approved: ${eventName}`,
+              body: `${user.fullName} gave the second approval. The event is fully approved and locked.`,
+              ...link,
+            },
+            "FULLY_APPROVED",
+          );
         }
         break;
       }
@@ -268,7 +307,7 @@ export async function POST(
       for (const i of items) byDept.set(i.department, [...(byDept.get(i.department) ?? []), i]);
       for (const [dept, list] of byDept) {
         const magnet = list.some((i) => i.key === "booking" || i.key === "client");
-        queue(adminsOf(dept), user.id, {
+        queue(alertRecipients("PENDING_RESOLVE", { departments: [dept] }), user.id, {
           kind: "APPROVAL_DENIED",
           title: `Items to resolve: ${eventName}`,
           body:
@@ -277,7 +316,7 @@ export async function POST(
             " Mark each item resolved on the event page when done.",
           denialReason: reason,
           ...link,
-        });
+        }, "PENDING_RESOLVE");
       }
       queue([current.submitted?.userId], user.id, {
         kind: "APPROVAL_DENIED",
@@ -342,13 +381,10 @@ export async function POST(
           history: [...history, { action: "SUBMITTED", by: me, note: "Resubmitted after resolving" }],
         };
         audit = `${dept} submitted its resolved items — all departments in, resubmitted for approval`;
-        queue(withRole("FIRST_APPROVER"), user.id, {
-          kind: "APPROVAL_REQUEST",
-          title: `Approval requested (resubmitted): ${eventName}`,
-          body: `Every department has resolved the items sent back (${current.rejection.items.map((i) => i.label).join(", ")}). Please review the changes and provide the first approval.`,
-          approverStage: "FIRST_APPROVER",
-          ...link,
-        });
+        queuePendingApproval(
+          `Every department has resolved the items sent back (${current.rejection.items.map((i) => i.label).join(", ")}). Please review the changes and provide the first approval.`,
+          true,
+        );
         queue([current.submitted?.userId], user.id, {
           kind: "EVENT_UPDATED",
           title: `Resubmitted for approval: ${eventName}`,

@@ -91,11 +91,11 @@ export const FAQ_SECTIONS: FaqSection[] = [
     entries: [
       {
         q: "Where do notifications go?",
-        a: "In-app: /notifications, with an unread count on the bell in the top bar. Toast: fired live via the poller while you're using the app. Email: when SMTP is configured in .env.local, real emails go out for the 'event approved' announcement + user invitations. If SMTP isn't configured, the send is honestly reported as simulated (see /settings for status).",
+        a: "In-app: /notifications, with an unread count on the bell in the top bar. Toast: fired live via the poller while you're using the app. Email: when SMTP is configured in .env.local, real emails go out for the 'event approved' announcement + user invitations. If SMTP isn't configured, the send is honestly reported as simulated (see Settings → Email delivery for status).",
       },
       {
         q: "Why isn't email working?",
-        a: "SMTP env vars aren't configured, or the server hasn't been restarted since they were added. Check /settings — if the panel says 'Simulated', the transport is not live. IT needs to set EMAIL_SMTP_HOST / PORT / USER / PASS / FROM in .env.local and restart.",
+        a: "SMTP env vars aren't configured, or the server hasn't been restarted since they were added. Check Settings → Email delivery — if the panel says 'Simulated', the transport is not live. IT needs to set EMAIL_SMTP_HOST / PORT / USER / PASS / FROM in .env.local and restart.",
       },
     ],
   },

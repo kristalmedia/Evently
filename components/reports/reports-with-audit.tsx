@@ -34,6 +34,7 @@ const AUDIT_LABEL: Record<AuditEntry["kind"], string> = {
   ATTACHMENT_UPLOADED: "Attachment uploaded",
   ATTACHMENT_DOWNLOADED: "Attachment downloaded",
   ATTACHMENT_DELETED: "Attachment deleted",
+  SETTINGS_CHANGED: "Settings changed",
 };
 
 const AUDIT_TONE: Partial<Record<AuditEntry["kind"], string>> = {
