@@ -90,18 +90,41 @@ export async function emailAlert(
 
 // ─── New event created (Magnet) ────────────────────────────────────────────
 
+const POLL_MS = 60_000;
+const gp = globalThis as unknown as { __kristal_magnet_poll?: ReturnType<typeof setInterval> };
+
+/** Check the Sheet every minute so "New event created" goes out even when
+ *  nobody has Evently open (a page visit also checks, via the same fetch).
+ *  Started once per server process from instrumentation.ts. */
+let pollFailing = false;
+
+export function startMagnetEventPoll(): void {
+  if (gp.__kristal_magnet_poll) return;
+  gp.__kristal_magnet_poll = setInterval(() => {
+    import("./google-sheets")
+      .then((m) => m.getKotgBookingsWithClients())
+      .then(() => { pollFailing = false; })
+      .catch((e) => {
+        if (!pollFailing) console.error("[alerts] Magnet poll failed (logged once until it recovers)", e);
+        pollFailing = true;
+      });
+  }, POLL_MS);
+}
+
 const SEEDED_KEY = "seen_magnet_events_seeded";
 
 /**
- * Called after each fresh Sheet fetch. Records every EventID; the ones not
- * seen before trigger "New event created". The very first run only records
- * (so existing events don't all alert at once). Never throws.
+ * Called after each fresh Sheet fetch with the Active events (Sales saved
+ * the event as Active in Magnet). Each EventID alerts once, ever: the
+ * insert into seen_magnet_events is the dedupe, so restarts, refreshes or
+ * an event flipping status and back never alert again. The very first run
+ * only records (existing events don't all alert at once). Never throws.
  */
 export async function detectNewMagnetEvents(
   events: { eventId: string; bookingId: string; name: string }[],
 ): Promise<void> {
   try {
-    if (events.length === 0) return; // empty / failed fetch — don't treat as "nothing exists"
+    if (events.length === 0) return; // nothing Active (or a failed fetch) — nothing to record
     const ids = events.map((e) => e.eventId);
     const seeded = (await query("SELECT 1 FROM app_settings WHERE key = $1", [SEEDED_KEY])).length > 0;
     const inserted = await query<{ event_id: string }>(
@@ -119,33 +142,16 @@ export async function detectNewMagnetEvents(
     const fresh = new Set(inserted.map((r) => r.event_id));
     if (fresh.size === 0) return;
     const recipients = alertRecipients("EVENT_CREATED");
-    const added = events.filter((e) => fresh.has(e.eventId));
-    // In-app: one bell notification per new event.
-    for (const e of added) {
+    for (const e of events) {
+      if (!fresh.has(e.eventId)) continue;
       const msg: Omit<Notification, "id" | "createdAt" | "recipientUserId"> = {
         kind: "EVENT_CREATED",
         title: `New event: ${e.name}`,
-        body: `A new event (${e.eventId}) arrived from Magnet. Open it to fill in your department's part.`,
+        body: `Sales confirmed a new event (${e.eventId}) in Magnet. Open it to fill in your department's part.`,
         eventId: e.bookingId,
       };
       for (const u of recipients) await pushNotificationTo(u.id, msg);
-    }
-    // Email: ONE email per person per Sheet refresh, however many events
-    // arrived together (a bulk import must not send one email per event).
-    if (added.length === 1) {
-      const e = added[0];
-      await emailAlert("EVENT_CREATED", recipients, {
-        title: `New event: ${e.name}`,
-        body: `A new event (${e.eventId}) arrived from Magnet. Open it to fill in your department's part.`,
-        eventId: e.bookingId,
-      });
-    } else if (added.length > 1) {
-      await emailAlert("EVENT_CREATED", recipients, {
-        title: `${added.length} new events`,
-        body:
-          `${added.length} new events arrived from Magnet:\n\n` +
-          added.map((e) => `• ${e.name} (${e.eventId}) — ${publicUrl(`/events/${encodeURIComponent(e.bookingId)}`)}`).join("\n"),
-      });
+      await emailAlert("EVENT_CREATED", recipients, msg);
     }
   } catch (e) {
     console.error("[alerts] new-event detection failed", e);

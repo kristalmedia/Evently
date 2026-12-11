@@ -190,12 +190,14 @@ export async function getKotgBookingsWithClients(opts?: {
 
   cacheHolder.__kristal_kotg_cache = { data: joined, fetchedAt: Date.now() };
 
-  // "New event created" alert (Settings → Notifications): one per EventID
-  // not seen before. Fire-and-forget; never blocks or breaks the fetch.
+  // "New event created" alert (Settings → Notifications): Sales registers an
+  // event in Magnet and saves it as Active → Evently alerts once for that
+  // EventID. Fire-and-forget; never blocks or breaks the fetch.
   const firstByEvent = new Map<string, { eventId: string; bookingId: string; name: string }>();
   for (const j of joined) {
     const id = j.booking.EventID?.trim();
-    if (id && !firstByEvent.has(id)) {
+    const active = j.booking.Status?.trim().toLowerCase() === "active";
+    if (id && active && !firstByEvent.has(id)) {
       firstByEvent.set(id, {
         eventId: id,
         bookingId: j.booking.BookingID,

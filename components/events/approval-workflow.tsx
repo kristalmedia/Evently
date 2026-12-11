@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, LockKeyhole, Send, ShieldCheck, Unlock } from "lucide-react";
 import { toast } from "sonner";
@@ -45,6 +45,30 @@ import type { ApprovalRejection, ResolveItem } from "@/lib/approval";
  * The server (/api/kotg/[bookingId]/approval) enforces every rule.
  */
 
+/**
+ * One-shot action lock. The ref flips synchronously on the first click, so
+ * a double click can't send twice (React state alone updates a frame
+ * later). After success the lock stays on: the page refreshes into the new
+ * stage (event locked, button gone). Only an error unlocks it for a retry.
+ */
+function useOneShot() {
+  const lock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function run(fn: () => Promise<void>): Promise<void> {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      lock.current = false;
+      setBusy(false);
+      toast.error((e as Error).message);
+    }
+  }
+  return { busy, run };
+}
+
 async function postApproval(bookingId: string, payload: Record<string, unknown>) {
   const res = await fetch(apiPath(`/api/kotg/${bookingId}/approval`), {
     method: "POST",
@@ -66,25 +90,20 @@ export function SubmitForApprovalButton({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useOneShot();
 
-  async function commit() {
-    setBusy(true);
-    try {
+  function commit() {
+    return run(async () => {
       await postApproval(bookingId, { action: "submit" });
       toast.success(`"${eventName}" submitted for approval.`, { position: "bottom-center" });
       setOpen(false);
       router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <>
-      <Button type="button" variant="accent" size="sm" className="gap-1.5" onClick={() => setOpen(true)}>
+      <Button type="button" variant="accent" size="sm" className="gap-1.5" disabled={busy} onClick={() => setOpen(true)}>
         <Send className="h-3.5 w-3.5" />
         Submit for approval
       </Button>
@@ -128,7 +147,7 @@ export function ProvideApprovalButton({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useOneShot();
   const [decision, setDecision] = useState<Decision>("");
   const [reason, setReason] = useState("");
   const [items, setItems] = useState<Set<string>>(new Set());
@@ -159,8 +178,7 @@ export function ProvideApprovalButton({
         return;
       }
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await postApproval(
         bookingId,
         decision === "accept"
@@ -176,16 +194,12 @@ export function ProvideApprovalButton({
       setOpen(false);
       reset();
       router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <>
-      <Button type="button" variant="accent" size="sm" className="gap-1.5" onClick={() => setOpen(true)}>
+      <Button type="button" variant="accent" size="sm" className="gap-1.5" disabled={busy} onClick={() => setOpen(true)}>
         <ShieldCheck className="h-3.5 w-3.5" />
         Provide Approval
       </Button>
@@ -271,20 +285,15 @@ export function RevokeApprovalButton({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useOneShot();
 
-  async function commit() {
-    setBusy(true);
-    try {
+  function commit() {
+    return run(async () => {
       await postApproval(bookingId, { action: "revoke" });
       toast.success(`Approval revoked — "${eventName}" is unlocked.`, { position: "bottom-center" });
       setOpen(false);
       router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -294,6 +303,7 @@ export function RevokeApprovalButton({
         variant="outline"
         size="sm"
         className="gap-1.5 border-amber-500/50 text-amber-700 dark:text-amber-400"
+        disabled={busy}
         onClick={() => setOpen(true)}
       >
         <Unlock className="h-3.5 w-3.5" />
@@ -345,34 +355,42 @@ export function ResolveItemsPanel({
 }) {
   const router = useRouter();
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // Synchronous click lock + keys already done (stay disabled until the
+  // refreshed page drops the button).
+  const lock = useRef(false);
+  const [done, setDone] = useState<Set<string>>(new Set());
+
+  async function act(key: string, fn: () => Promise<void>) {
+    if (lock.current || done.has(key)) return;
+    lock.current = true;
+    setBusyKey(key);
+    try {
+      await fn();
+      setDone((d) => new Set(d).add(key));
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      lock.current = false;
+      setBusyKey(null);
+    }
+  }
   const canResolve = new Set(resolvableKeys);
   const submitted = rejection.submittedDepts ?? {};
   const departments = Array.from(new Set(rejection.items.map((i) => i.department)));
 
-  async function submitDept(department: string) {
-    setBusyKey("dept:" + department);
-    try {
+  function submitDept(department: string) {
+    return act("dept:" + department, async () => {
       await postApproval(bookingId, { action: "submitDept", department });
       toast.success(`${department} submitted for approval.`, { position: "bottom-center" });
-      router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+    });
   }
 
-  async function resolve(item: ResolveItem) {
-    setBusyKey(item.key);
-    try {
+  function resolve(item: ResolveItem) {
+    return act(item.key, async () => {
       await postApproval(bookingId, { action: "resolve", itemKey: item.key });
       toast.success(`"${item.label}" marked resolved.`, { position: "bottom-center" });
-      router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+    });
   }
 
   return (
@@ -418,7 +436,7 @@ export function ResolveItemsPanel({
                   size="sm"
                   variant="outline"
                   className="h-7 px-2.5 text-xs gap-1"
-                  disabled={busyKey !== null}
+                  disabled={busyKey !== null || done.has(item.key)}
                   onClick={() => resolve(item)}
                 >
                   <CheckCircle2 className="h-3 w-3" />
@@ -444,7 +462,7 @@ export function ResolveItemsPanel({
             size="sm"
             variant="accent"
             className="gap-1.5"
-            disabled={!d.ready || busyKey !== null}
+            disabled={!d.ready || busyKey !== null || done.has("dept:" + d.department)}
             title={
               !d.itemsResolved
                 ? `Mark every ${d.department} item resolved first`

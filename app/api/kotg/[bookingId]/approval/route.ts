@@ -253,12 +253,19 @@ async function handle(
             approverStage: "SECOND_APPROVER",
             ...link,
           }, "PARTIALLY_APPROVED");
-          queue([...others, current.submitted?.userId], user.id, {
+          queue(others, user.id, {
             kind: "APPROVAL_GRANTED",
             title: `Partially approved: ${eventName}`,
             body: `${user.fullName} gave the first approval. It's now with the Second Approver.`,
             ...link,
           }, "PARTIALLY_APPROVED");
+          // Submitter kept informed in-app (no email unless they're a target).
+          queue([current.submitted?.userId], user.id, {
+            kind: "APPROVAL_GRANTED",
+            title: `Partially approved: ${eventName}`,
+            body: `${user.fullName} gave the first approval. It's now with the Second Approver.`,
+            ...link,
+          });
         } else {
           next = {
             ...current,
@@ -267,17 +274,15 @@ async function handle(
             history: [...current.history, { action: "SECOND_APPROVED", by: me }],
           };
           audit = "Second approval accepted — Fully Approved";
-          queue(
-            [...alertRecipients("FULLY_APPROVED"), current.submitted?.userId, current.firstApproval?.userId],
-            user.id,
-            {
-              kind: "APPROVAL_GRANTED",
-              title: `Fully approved: ${eventName}`,
-              body: `${user.fullName} gave the second approval. The event is fully approved and locked.`,
-              ...link,
-            },
-            "FULLY_APPROVED",
-          );
+          const fully = {
+            kind: "APPROVAL_GRANTED" as const,
+            title: `Fully approved: ${eventName}`,
+            body: `${user.fullName} gave the second approval. The event is fully approved and locked.`,
+            ...link,
+          };
+          queue(alertRecipients("FULLY_APPROVED"), user.id, fully, "FULLY_APPROVED");
+          // Submitter + 1st Approver kept informed in-app (no email unless targets).
+          queue([current.submitted?.userId, current.firstApproval?.userId], user.id, fully);
         }
         break;
       }

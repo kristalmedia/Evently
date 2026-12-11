@@ -11,5 +11,7 @@ export async function register() {
     if (process.env.NEXT_PHASE === "phase-production-build") return;
     const { ensureDbReady } = await import("./lib/db-init");
     await ensureDbReady();
+    const { startMagnetEventPoll } = await import("./lib/notification-settings");
+    startMagnetEventPoll();
   }
 }
