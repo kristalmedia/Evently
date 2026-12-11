@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Clock, Mail, Plug } from "lucide-react";
+import { Bell, Clock, Mail, Plug, SlidersHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
+  { href: "/settings/system", label: "System settings", icon: SlidersHorizontal },
   { href: "/settings/notifications", label: "Notifications", icon: Bell },
   { href: "/settings/email", label: "Email delivery", icon: Mail },
   { href: "/settings/sign-in", label: "Sign-in & sessions", icon: Clock },

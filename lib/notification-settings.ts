@@ -90,27 +90,6 @@ export async function emailAlert(
 
 // ─── New event created (Magnet) ────────────────────────────────────────────
 
-const POLL_MS = 60_000;
-const gp = globalThis as unknown as { __kristal_magnet_poll?: ReturnType<typeof setInterval> };
-
-/** Check the Sheet every minute so "New event created" goes out even when
- *  nobody has Evently open (a page visit also checks, via the same fetch).
- *  Started once per server process from instrumentation.ts. */
-let pollFailing = false;
-
-export function startMagnetEventPoll(): void {
-  if (gp.__kristal_magnet_poll) return;
-  gp.__kristal_magnet_poll = setInterval(() => {
-    import("./google-sheets")
-      .then((m) => m.getKotgBookingsWithClients())
-      .then(() => { pollFailing = false; })
-      .catch((e) => {
-        if (!pollFailing) console.error("[alerts] Magnet poll failed (logged once until it recovers)", e);
-        pollFailing = true;
-      });
-  }, POLL_MS);
-}
-
 const SEEDED_KEY = "seen_magnet_events_seeded";
 
 /**

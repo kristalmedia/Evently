@@ -117,7 +117,11 @@ export async function POST(
   req: Request,
   ctx: { params: Promise<{ bookingId: string }> },
 ) {
-  const run = (g.__kristal_approval_chain ?? Promise.resolve()).then(() => handle(req, ctx));
+  // Wait for the previous action, but never more than 20 s, so one stuck
+  // request (e.g. a slow Sheet fetch) can't block every approval after it.
+  const prev = g.__kristal_approval_chain ?? Promise.resolve();
+  const waited = Promise.race([prev, new Promise((r) => setTimeout(r, 20_000))]);
+  const run = waited.then(() => handle(req, ctx));
   g.__kristal_approval_chain = run.catch(() => {});
   return run;
 }

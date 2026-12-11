@@ -13,6 +13,7 @@ import { loadNotificationsFromDb, loadUsersFromDb } from "./store";
 import { loadInventoryFromDb, seedInventoryIfEmpty } from "./inventory-store";
 import { loadEventRecordsFromDb } from "./shadow-events";
 import { loadNotificationRulesFromDb } from "./notification-settings";
+import { loadSystemSettingsFromDb } from "./system-settings";
 
 /**
  * Start-up for the PostgreSQL store. Runs once per server process (from
@@ -80,7 +81,7 @@ async function init(): Promise<void> {
   await runMigrations();
   await importOrSeed();
 
-  await Promise.all([loadUsersFromDb(), loadOrgFromDb(), loadInventoryFromDb(), loadEventRecordsFromDb(), loadNotificationsFromDb(), loadNotificationRulesFromDb()]);
+  await Promise.all([loadUsersFromDb(), loadOrgFromDb(), loadInventoryFromDb(), loadEventRecordsFromDb(), loadNotificationsFromDb(), loadNotificationRulesFromDb(), loadSystemSettingsFromDb()]);
 }
 
 // ─── First-run import / seed ───────────────────────────────────────────────
