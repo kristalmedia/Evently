@@ -108,7 +108,21 @@ async function eventNameFor(bookingId: string): Promise<string> {
   return `Booking ${bookingId}`;
 }
 
+// Approval actions run one at a time (single server process), so a double
+// click or two open tabs can't both pass the stage check and send the same
+// alert twice — the second request sees the new stage and gets a 409.
+const g = globalThis as unknown as { __kristal_approval_chain?: Promise<unknown> };
+
 export async function POST(
+  req: Request,
+  ctx: { params: Promise<{ bookingId: string }> },
+) {
+  const run = (g.__kristal_approval_chain ?? Promise.resolve()).then(() => handle(req, ctx));
+  g.__kristal_approval_chain = run.catch(() => {});
+  return run;
+}
+
+async function handle(
   req: Request,
   { params }: { params: Promise<{ bookingId: string }> },
 ) {

@@ -34,7 +34,13 @@ export function NotificationRulesTable({
   function toggleTarget(action: AlertAction, target: AlertTarget) {
     setRules((r) => {
       const cur = r[action].targets;
-      const targets = cur.includes(target) ? cur.filter((t) => t !== target) : [...cur, target];
+      // "All users" is exclusive: picking it clears the others, and picking
+      // any other target clears "All users".
+      const targets: AlertTarget[] = cur.includes(target)
+        ? cur.filter((t) => t !== target)
+        : target === "ALL_USERS"
+          ? ["ALL_USERS"]
+          : [...cur.filter((t) => t !== "ALL_USERS"), target];
       return { ...r, [action]: { ...r[action], targets } };
     });
   }

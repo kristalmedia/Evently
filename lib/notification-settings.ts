@@ -119,8 +119,9 @@ export async function detectNewMagnetEvents(
     const fresh = new Set(inserted.map((r) => r.event_id));
     if (fresh.size === 0) return;
     const recipients = alertRecipients("EVENT_CREATED");
-    for (const e of events) {
-      if (!fresh.has(e.eventId)) continue;
+    const added = events.filter((e) => fresh.has(e.eventId));
+    // In-app: one bell notification per new event.
+    for (const e of added) {
       const msg: Omit<Notification, "id" | "createdAt" | "recipientUserId"> = {
         kind: "EVENT_CREATED",
         title: `New event: ${e.name}`,
@@ -128,7 +129,23 @@ export async function detectNewMagnetEvents(
         eventId: e.bookingId,
       };
       for (const u of recipients) await pushNotificationTo(u.id, msg);
-      await emailAlert("EVENT_CREATED", recipients, msg);
+    }
+    // Email: ONE email per person per Sheet refresh, however many events
+    // arrived together (a bulk import must not send one email per event).
+    if (added.length === 1) {
+      const e = added[0];
+      await emailAlert("EVENT_CREATED", recipients, {
+        title: `New event: ${e.name}`,
+        body: `A new event (${e.eventId}) arrived from Magnet. Open it to fill in your department's part.`,
+        eventId: e.bookingId,
+      });
+    } else if (added.length > 1) {
+      await emailAlert("EVENT_CREATED", recipients, {
+        title: `${added.length} new events`,
+        body:
+          `${added.length} new events arrived from Magnet:\n\n` +
+          added.map((e) => `• ${e.name} (${e.eventId}) — ${publicUrl(`/events/${encodeURIComponent(e.bookingId)}`)}`).join("\n"),
+      });
     }
   } catch (e) {
     console.error("[alerts] new-event detection failed", e);

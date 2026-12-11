@@ -84,9 +84,11 @@ export function normalizeAlertRules(input: unknown): AlertRules {
   for (const { value, fixedTargets } of ALERT_ACTIONS) {
     const def = DEFAULT_ALERT_RULES[value];
     const r = (src[value] && typeof src[value] === "object" ? src[value] : {}) as Record<string, unknown>;
-    const targets = Array.isArray(r.targets)
+    let targets = Array.isArray(r.targets)
       ? Array.from(new Set(r.targets.filter((t): t is AlertTarget => typeof t === "string" && TARGET_SET.has(t))))
       : def.targets;
+    // "All users" already covers everyone, so it stands alone.
+    if (targets.includes("ALL_USERS")) targets = ["ALL_USERS"];
     out[value] = {
       targets: fixedTargets ? def.targets : targets,
       email: typeof r.email === "boolean" ? r.email : def.email,
